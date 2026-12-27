@@ -1,6 +1,6 @@
 use ajazz_audio::capture::{AudioCapture, AudioSource};
 use ajazz_audio::reaction::ReactionAnalyzer;
-use ajazz_audio::spectrum::{AUDIO_BANDS, ClassicMeters, FFT_SIZE, SpectrumAnalyzer};
+use ajazz_audio::spectrum::{ClassicMeters, SpectrumAnalyzer, AUDIO_BANDS, FFT_SIZE};
 use ajazz_audio::visualizer::{MusicRenderer, VisualizerConfig};
 use ajazz_hid::AjazzDevice;
 use ajazz_rgb::color::Color;
@@ -132,7 +132,10 @@ impl AudioVisualizerWorker {
                         let (lock, cvar) = &*frame_consumer;
                         let mut slot = lock.lock().unwrap();
                         while slot.is_none() && running_hid.load(Ordering::SeqCst) {
-                            slot = cvar.wait_timeout(slot, Duration::from_millis(25)).unwrap().0;
+                            slot = cvar
+                                .wait_timeout(slot, Duration::from_millis(25))
+                                .unwrap()
+                                .0;
                         }
                         slot.take()
                     };
@@ -177,7 +180,8 @@ impl AudioVisualizerWorker {
                 initial_cfg.noise_gate,
             );
             let mut classic = ClassicMeters::default();
-            let mut analyzer = SpectrumAnalyzer::new(capture.sample_rate(), initial_cfg.sensitivity);
+            let mut analyzer =
+                SpectrumAnalyzer::new(capture.sample_rate(), initial_cfg.sensitivity);
             analyzer.set_noise_gate(initial_cfg.noise_gate);
             analyzer.set_decay_speed(initial_cfg.decay_speed);
             analyzer.set_peak_hold(initial_cfg.peak_hold);
@@ -315,5 +319,11 @@ impl AudioVisualizerWorker {
 impl Drop for AudioVisualizerWorker {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+impl Default for AudioVisualizerWorker {
+    fn default() -> Self {
+        Self::new()
     }
 }

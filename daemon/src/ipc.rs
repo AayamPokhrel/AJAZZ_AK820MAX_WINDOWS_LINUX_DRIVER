@@ -99,10 +99,14 @@ pub enum DaemonResponse {
         beat: bool,
         dynamics: ajazz_audio::spectrum::Dynamics,
     },
-    Ok { message: String },
+    Ok {
+        message: String,
+    },
     Pong,
     Status(DeviceStatus),
     Devices(Vec<DiscoveredDevice>),
     Config(ajazz_rgb::storage::PersistentConfig),
-    Error { message: String },
+    Error {
+        message: String,
+    },
 }

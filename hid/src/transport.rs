@@ -50,7 +50,9 @@ impl HidrawTransport {
             .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
             .open(path)
             .map_err(|e| match e.kind() {
-                std::io::ErrorKind::PermissionDenied => DeviceError::PermissionDenied(path.to_string()),
+                std::io::ErrorKind::PermissionDenied => {
+                    DeviceError::PermissionDenied(path.to_string())
+                }
                 std::io::ErrorKind::NotFound => DeviceError::NotFound(path.to_string()),
                 _ => DeviceError::Io {
                     path: path.to_string(),
@@ -72,7 +74,10 @@ impl HidrawTransport {
 
 #[cfg(not(target_os = "windows"))]
 fn to_hex_dump(data: &[u8]) -> String {
-    data.iter().map(|b| format!("{:02X}", b)).collect::<Vec<_>>().join(" ")
+    data.iter()
+        .map(|b| format!("{:02X}", b))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -101,7 +106,10 @@ impl Transport for HidrawTransport {
         use std::io::Read;
 
         let raw_fd = self.file.as_raw_fd();
-        let pfd = PollFd::new(unsafe { std::os::fd::BorrowedFd::borrow_raw(raw_fd) }, PollFlags::POLLIN);
+        let pfd = PollFd::new(
+            unsafe { std::os::fd::BorrowedFd::borrow_raw(raw_fd) },
+            PollFlags::POLLIN,
+        );
         let poll_timeout = PollTimeout::try_from(timeout).unwrap_or(PollTimeout::MAX);
 
         let ret = poll(&mut [pfd], poll_timeout).map_err(|e| DeviceError::Io {
@@ -160,7 +168,11 @@ impl Transport for HidrawTransport {
         buf[0] = report_id;
         let fd: RawFd = self.file.as_raw_fd();
         let req = hidiocgfeature(buf.len());
-        trace!("hidraw HIDIOCGFEATURE ID 0x{:02X} [{}] bytes", report_id, buf.len());
+        trace!(
+            "hidraw HIDIOCGFEATURE ID 0x{:02X} [{}] bytes",
+            report_id,
+            buf.len()
+        );
 
         let res = unsafe { libc::ioctl(fd, req, buf.as_mut_ptr()) };
         if res < 0 {
@@ -177,4 +189,3 @@ impl Transport for HidrawTransport {
         Ok(())
     }
 }
-

@@ -151,20 +151,16 @@ impl PersistentConfig {
     pub fn config_path() -> Option<PathBuf> {
         #[cfg(target_os = "windows")]
         {
-            let base = std::env::var_os("APPDATA")
-                .map(PathBuf::from)
-                .or_else(|| {
-                    std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".config"))
-                })?;
+            let base = std::env::var_os("APPDATA").map(PathBuf::from).or_else(|| {
+                std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".config"))
+            })?;
             return Some(base.join("ajazz-ak820").join("config.json"));
         }
         #[cfg(not(target_os = "windows"))]
         {
             let base = std::env::var_os("XDG_CONFIG_HOME")
                 .map(PathBuf::from)
-                .or_else(|| {
-                    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config"))
-                })?;
+                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
             Some(base.join("ajazz-ak820").join("config.json"))
         }
     }

@@ -18,21 +18,21 @@ use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
 use windows_sys::Win32::Devices::HumanInterfaceDevice::{
     HidD_FreePreparsedData, HidD_GetAttributes, HidD_GetFeature, HidD_GetHidGuid,
     HidD_GetPreparsedData, HidD_GetProductString, HidD_SetFeature, HidP_Feature,
-    HidP_GetButtonCaps, HidP_GetCaps, HidP_GetValueCaps, HidP_Input, HidP_Output,
-    HIDD_ATTRIBUTES, HIDP_BUTTON_CAPS, HIDP_CAPS, HIDP_REPORT_TYPE, HIDP_STATUS_SUCCESS,
-    HIDP_VALUE_CAPS, PHIDP_PREPARSED_DATA,
+    HidP_GetButtonCaps, HidP_GetCaps, HidP_GetValueCaps, HidP_Input, HidP_Output, HIDD_ATTRIBUTES,
+    HIDP_BUTTON_CAPS, HIDP_CAPS, HIDP_REPORT_TYPE, HIDP_STATUS_SUCCESS, HIDP_VALUE_CAPS,
+    PHIDP_PREPARSED_DATA,
 };
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_DEVICE_NOT_CONNECTED,
-    ERROR_FILE_NOT_FOUND, ERROR_GEN_FAILURE, ERROR_IO_PENDING, GENERIC_READ, GENERIC_WRITE,
-    HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    ERROR_FILE_NOT_FOUND, ERROR_GEN_FAILURE, ERROR_IO_PENDING, GENERIC_READ, GENERIC_WRITE, HANDLE,
+    INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, ReadFile, WriteFile, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, FILE_SHARE_WRITE,
     OPEN_EXISTING,
 };
-use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
 struct OwnedHandle(HANDLE);
 
@@ -290,7 +290,8 @@ fn enumerate_hid_paths() -> Vec<String> {
     if_data.cbSize = std::mem::size_of::<SP_DEVICE_INTERFACE_DATA>() as u32;
 
     let mut index = 0u32;
-    while unsafe { SetupDiEnumDeviceInterfaces(dev_info, null(), &hid_guid, index, &mut if_data) } != 0
+    while unsafe { SetupDiEnumDeviceInterfaces(dev_info, null(), &hid_guid, index, &mut if_data) }
+        != 0
     {
         index += 1;
         let mut required_size = 0u32;
@@ -309,7 +310,9 @@ fn enumerate_hid_paths() -> Vec<String> {
         }
 
         let mut detail_buf = vec![0u8; required_size as usize];
-        let detail_ptr = detail_buf.as_mut_ptr().cast::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>();
+        let detail_ptr = detail_buf
+            .as_mut_ptr()
+            .cast::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>();
         unsafe {
             (*detail_ptr).cbSize = std::mem::size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32;
         }
@@ -353,7 +356,8 @@ fn is_ajazz_candidate(col: &WinHidCollection) -> bool {
     let is_known_id = (col.vendor_id == VID_BY_TECH && col.product_id == PID_BY_TECH_AK820)
         || (col.vendor_id == VID_COMPX_24G && col.product_id == PID_COMPX_24G_AK820)
         || (col.vendor_id == VID_SHINETEK
-            && (col.product_id == PID_SHINETEK_AK820_WIRED || col.product_id == PID_SHINETEK_AK820_24G));
+            && (col.product_id == PID_SHINETEK_AK820_WIRED
+                || col.product_id == PID_SHINETEK_AK820_24G));
 
     let is_name_matched = name_lower.contains("ak820")
         || name_lower.contains("ak820max")
@@ -550,8 +554,9 @@ impl WinHidTransport {
         let mut endpoints = Vec::new();
 
         // Open primary handle with FILE_FLAG_OVERLAPPED for timed async-capable reads
-        let primary_handle = open_hid_handle(path, GENERIC_READ | GENERIC_WRITE, FILE_FLAG_OVERLAPPED)
-            .map_err(|e| map_win_open_error(path, e))?;
+        let primary_handle =
+            open_hid_handle(path, GENERIC_READ | GENERIC_WRITE, FILE_FLAG_OVERLAPPED)
+                .map_err(|e| map_win_open_error(path, e))?;
 
         endpoints.push(WinHidEndpoint {
             handle: primary_handle,
@@ -582,9 +587,11 @@ impl WinHidTransport {
                 if sib.usage_page < 0xFF00 && sib.feature_len == 0 && sib.output_len == 0 {
                     continue;
                 }
-                if let Ok(handle) =
-                    open_hid_handle(&sib_path, GENERIC_READ | GENERIC_WRITE, FILE_FLAG_OVERLAPPED)
-                {
+                if let Ok(handle) = open_hid_handle(
+                    &sib_path,
+                    GENERIC_READ | GENERIC_WRITE,
+                    FILE_FLAG_OVERLAPPED,
+                ) {
                     trace!(
                         "Attached sibling Windows HID endpoint {} (UsagePage=0x{:04X}, In={}, Out={}, Feat={})",
                         sib_path, sib.usage_page, sib.input_len, sib.output_len, sib.feature_len
@@ -723,7 +730,9 @@ impl Transport for WinHidTransport {
         let report_id = pkt.first().copied().unwrap_or(0);
         let ep = self
             .select_output_endpoint(report_id, pkt.len())
-            .ok_or_else(|| DeviceError::Protocol("no writable HID output endpoint on device".into()))?;
+            .ok_or_else(|| {
+                DeviceError::Protocol("no writable HID output endpoint on device".into())
+            })?;
 
         // Windows WriteFile requires a leading 0x00 report ID byte when the collection
         // has no numbered Report IDs (ReportID == 0) and OutputReportByteLength == pkt.len() + 1.
@@ -745,7 +754,14 @@ impl Transport for WinHidTransport {
         let event = unsafe { CreateEventW(null(), 1, 0, null()) };
         if event.is_null() {
             let err = std::io::Error::last_os_error();
-            return Err(map_win_io_error("CreateEventW", &ep.path, report_id, out_buf.len(), &out_buf, err));
+            return Err(map_win_io_error(
+                "CreateEventW",
+                &ep.path,
+                report_id,
+                out_buf.len(),
+                &out_buf,
+                err,
+            ));
         }
         let _event_guard = OwnedHandle(event);
 
@@ -767,7 +783,14 @@ impl Transport for WinHidTransport {
             let code = unsafe { GetLastError() };
             if code != ERROR_IO_PENDING {
                 let err = std::io::Error::from_raw_os_error(code as i32);
-                return Err(map_win_io_error("WriteFile", &ep.path, report_id, out_buf.len(), &out_buf, err));
+                return Err(map_win_io_error(
+                    "WriteFile",
+                    &ep.path,
+                    report_id,
+                    out_buf.len(),
+                    &out_buf,
+                    err,
+                ));
             }
             let wait = unsafe { WaitForSingleObject(event, 1000) };
             if wait != WAIT_OBJECT_0 {
@@ -780,7 +803,14 @@ impl Transport for WinHidTransport {
             }
             if unsafe { GetOverlappedResult(ep.handle.raw(), &ov, &mut written, 1) } == 0 {
                 let err = std::io::Error::last_os_error();
-                return Err(map_win_io_error("WriteFile", &ep.path, report_id, out_buf.len(), &out_buf, err));
+                return Err(map_win_io_error(
+                    "WriteFile",
+                    &ep.path,
+                    report_id,
+                    out_buf.len(),
+                    &out_buf,
+                    err,
+                ));
             }
         }
 
@@ -788,9 +818,9 @@ impl Transport for WinHidTransport {
     }
 
     fn read_packet(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, DeviceError> {
-        let ep = self
-            .select_input_endpoint()
-            .ok_or_else(|| DeviceError::Protocol("no readable HID input endpoint on device".into()))?;
+        let ep = self.select_input_endpoint().ok_or_else(|| {
+            DeviceError::Protocol("no readable HID input endpoint on device".into())
+        })?;
 
         let buf_len = (ep.input_len as usize).max(65);
         let mut buf = vec![0u8; buf_len];
@@ -798,7 +828,14 @@ impl Transport for WinHidTransport {
         let event = unsafe { CreateEventW(null(), 1, 0, null()) };
         if event.is_null() {
             let err = std::io::Error::last_os_error();
-            return Err(map_win_io_error("CreateEventW", &ep.path, 0, buf_len, &[], err));
+            return Err(map_win_io_error(
+                "CreateEventW",
+                &ep.path,
+                0,
+                buf_len,
+                &[],
+                err,
+            ));
         }
         let _event_guard = OwnedHandle(event);
 
@@ -840,7 +877,14 @@ impl Transport for WinHidTransport {
                     GetOverlappedResult(ep.handle.raw(), &ov, &mut dummy, 1);
                 }
                 let err = std::io::Error::last_os_error();
-                return Err(map_win_io_error("WaitForSingleObject", &ep.path, 0, buf_len, &[], err));
+                return Err(map_win_io_error(
+                    "WaitForSingleObject",
+                    &ep.path,
+                    0,
+                    buf_len,
+                    &[],
+                    err,
+                ));
             }
             if unsafe { GetOverlappedResult(ep.handle.raw(), &ov, &mut read_bytes, 1) } == 0 {
                 let err = std::io::Error::last_os_error();
@@ -883,7 +927,13 @@ impl Transport for WinHidTransport {
             ep.path
         );
 
-        let ok = unsafe { HidD_SetFeature(ep.handle.raw(), buf.as_ptr().cast::<c_void>(), buf.len() as u32) };
+        let ok = unsafe {
+            HidD_SetFeature(
+                ep.handle.raw(),
+                buf.as_ptr().cast::<c_void>(),
+                buf.len() as u32,
+            )
+        };
         if ok == 0 {
             let err = std::io::Error::last_os_error();
             warn!("HidD_SetFeature failed on {}: {}", ep.path, err);
@@ -919,7 +969,11 @@ impl Transport for WinHidTransport {
         );
 
         let ok = unsafe {
-            HidD_GetFeature(ep.handle.raw(), tmp.as_mut_ptr().cast::<c_void>(), tmp.len() as u32)
+            HidD_GetFeature(
+                ep.handle.raw(),
+                tmp.as_mut_ptr().cast::<c_void>(),
+                tmp.len() as u32,
+            )
         };
         if ok == 0 {
             let err = std::io::Error::last_os_error();

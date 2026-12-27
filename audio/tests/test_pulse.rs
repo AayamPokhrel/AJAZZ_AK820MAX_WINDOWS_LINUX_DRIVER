@@ -32,7 +32,10 @@ fn test_pulse_loopback() {
             }
         }
         Err(e) => {
-            println!("Could not connect to @DEFAULT_MONITOR@: {}. Trying default source...", e);
+            println!(
+                "Could not connect to @DEFAULT_MONITOR@: {}. Trying default source...",
+                e
+            );
             match Simple::new(
                 None,
                 "ajazz-audio-test",

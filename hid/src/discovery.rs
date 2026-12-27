@@ -38,7 +38,9 @@ impl HardwareConnection {
         let cleaned = s.to_lowercase().replace(['-', '_', ' ', '.'], "");
         match cleaned.as_str() {
             "wired" | "usb" | "cable" => Some(Self::Wired),
-            "wireless" | "wireless24g" | "24g" | "24ghz" | "dongle" | "rf" => Some(Self::Wireless24G),
+            "wireless" | "wireless24g" | "24g" | "24ghz" | "dongle" | "rf" => {
+                Some(Self::Wireless24G)
+            }
             "bluetooth" | "bt" | "ble" => Some(Self::Bluetooth),
             _ => None,
         }
@@ -204,7 +206,8 @@ pub fn enumerate_devices() -> Vec<DiscoveredDevice> {
         let name_lower = hid_name.to_lowercase();
         let is_known_id = (vid == VID_BY_TECH && pid == PID_BY_TECH_AK820)
             || (vid == VID_COMPX_24G && pid == PID_COMPX_24G_AK820)
-            || (vid == VID_SHINETEK && (pid == PID_SHINETEK_AK820_WIRED || pid == PID_SHINETEK_AK820_24G));
+            || (vid == VID_SHINETEK
+                && (pid == PID_SHINETEK_AK820_WIRED || pid == PID_SHINETEK_AK820_24G));
 
         let is_name_matched = name_lower.contains("ak820")
             || name_lower.contains("ak820max")
@@ -215,19 +218,20 @@ pub fn enumerate_devices() -> Vec<DiscoveredDevice> {
         }
 
         // Determine Connection Mode
-        let connection_mode = if bus == 5 || name_lower.contains("bluetooth") || name_lower.contains("bt") {
-            ConnectionMode::Bluetooth
-        } else if vid == VID_COMPX_24G
-            || pid == PID_COMPX_24G_AK820
-            || pid == PID_SHINETEK_AK820_24G
-            || name_lower.contains("receiver")
-            || name_lower.contains("2.4g")
-            || name_lower.contains("dongle")
-        {
-            ConnectionMode::Wireless24G
-        } else {
-            ConnectionMode::Wired
-        };
+        let connection_mode =
+            if bus == 5 || name_lower.contains("bluetooth") || name_lower.contains("bt") {
+                ConnectionMode::Bluetooth
+            } else if vid == VID_COMPX_24G
+                || pid == PID_COMPX_24G_AK820
+                || pid == PID_SHINETEK_AK820_24G
+                || name_lower.contains("receiver")
+                || name_lower.contains("2.4g")
+                || name_lower.contains("dongle")
+            {
+                ConnectionMode::Wireless24G
+            } else {
+                ConnectionMode::Wired
+            };
 
         // Determine protocol variant
         let protocol = match (vid, pid) {
@@ -258,9 +262,12 @@ pub fn enumerate_devices() -> Vec<DiscoveredDevice> {
         // Determine interface number robustly from sysfs bInterfaceNumber or regex
         let iface_path = dev_path.join("../bInterfaceNumber");
         let interface = if let Ok(s) = fs::read_to_string(iface_path) {
-            u32::from_str_radix(s.trim(), 16).ok().or_else(|| s.trim().parse::<u32>().ok())
+            u32::from_str_radix(s.trim(), 16)
+                .ok()
+                .or_else(|| s.trim().parse::<u32>().ok())
         } else {
-            let real_path = fs::canonicalize(entry.path()).unwrap_or_else(|_| PathBuf::from(&entry_name));
+            let real_path =
+                fs::canonicalize(entry.path()).unwrap_or_else(|_| PathBuf::from(&entry_name));
             let path_str = real_path.to_string_lossy();
             path_str
                 .split(':')
@@ -296,7 +303,10 @@ pub fn enumerate_devices() -> Vec<DiscoveredDevice> {
     }
 
     // Filter to configuration interfaces
-    let mut config_devs: Vec<DiscoveredDevice> = devices.into_iter().filter(|d| d.is_config_interface()).collect();
+    let mut config_devs: Vec<DiscoveredDevice> = devices
+        .into_iter()
+        .filter(|d| d.is_config_interface())
+        .collect();
 
     // Sort order: Wired first, then 2.4G Wireless, then Bluetooth
     config_devs.sort_by_key(|d| {
@@ -309,7 +319,10 @@ pub fn enumerate_devices() -> Vec<DiscoveredDevice> {
         (mode_order, d.name.clone())
     });
 
-    debug!("Found [{}] Ajazz AK820 configuration interfaces", config_devs.len());
+    debug!(
+        "Found [{}] Ajazz AK820 configuration interfaces",
+        config_devs.len()
+    );
     config_devs
 }
 
@@ -324,7 +337,10 @@ pub fn find_device(
     }
 
     if let Some(devnode) = devnode_override {
-        if let Some(d) = all.iter().find(|d| d.devnode == devnode || d.name == devnode) {
+        if let Some(d) = all
+            .iter()
+            .find(|d| d.devnode == devnode || d.name == devnode)
+        {
             return Some(d.clone());
         }
     }

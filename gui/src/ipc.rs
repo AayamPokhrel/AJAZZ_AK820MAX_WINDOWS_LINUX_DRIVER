@@ -689,6 +689,7 @@ impl HardwareCoordinator {
     }
 
     /// Hot-reload or start music visualizer stream in background daemon (<1ms response).
+    #[allow(clippy::too_many_arguments)]
     pub fn update_music_config(
         &mut self,
         style: &str,
@@ -722,6 +723,7 @@ impl HardwareCoordinator {
     }
 
     /// Start music visualizer stream on hardware.
+    #[allow(clippy::too_many_arguments)]
     pub fn start_music(
         &mut self,
         style: &str,
@@ -809,6 +811,12 @@ impl HardwareCoordinator {
     #[allow(dead_code)]
     pub fn custom_matrix(&self) -> &[Color; TOTAL_LEDS] {
         &self.custom_matrix
+    }
+}
+
+impl Default for HardwareCoordinator {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

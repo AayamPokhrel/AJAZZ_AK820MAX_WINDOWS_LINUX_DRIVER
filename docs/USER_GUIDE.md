@@ -45,13 +45,15 @@ ak820-gui --tab keys
 ak820-gui --tab hardware
 ```
 
-### 2.1 Toolbar and preview
+### 2.1 Sidebar and inspector
 
-The toolbar shows the connection and, when available, battery level. Pick a view to open its settings beside the keyboard. On narrow windows the settings appear below the preview. Click **Keyboard preview** to collapse or expand it.
+Pick a view in the left sidebar. Select the connection or battery reading at the bottom to open **Device**. Use the top-left button to collapse the sidebar. It also collapses automatically when space is tight.
+
+The inspector on the right holds the settings for the current view. Drag its left edge to resize it, or use the top-right button to hide or show it. On narrow windows you can scroll down to the controls or choose **Inspector** to show just the controls. Choose **Keyboard preview** or **Back to editor** to return.
 
 ### 2.2 Lighting
 
-Choose **Built-in** for firmware effects or **Typing** for effects triggered by keypresses. Adjust brightness, speed and direction where available. Choose **Solid** to use a swatch, color picker or hex code.
+Choose **Built-in** or **Typing**. Scroll the thumbnails to select an effect, or use the arrows beneath the keyboard to step through the current group. Adjust brightness and speed where available. Choose **Solid** to use a swatch, color picker or six-digit hex code.
 
 Typing effects use `ak820d` to stream colors to the keyboard even when Studio is in the background. Studio starts the bundled daemon on Windows or requests the `ak820d.service` user service on Linux when needed. If your Linux installation lacks the service, run `ak820d` manually and select **Apply to Keyboard**. The daemon needs permission to read keyboard events.
 
@@ -61,7 +63,7 @@ Changes are sent live. **Apply to Keyboard** resends the settings, for example a
 
 ### 2.3 Audio
 
-Select desktop audio or microphone input, choose a style and color, then click **Start Visualizer**. The spectrum displays 16 bands. Adjust sensitivity or expand **Advanced** for the noise gate, decay speed, peak hold and frame rate.
+Select desktop audio or microphone input, choose a style and color, then click **Start Visualizer**. The spectrum displays 16 bands. Hover a band to see its frequency and live level. Adjust sensitivity or expand **Advanced** for the noise gate, decay speed, peak hold and frame rate.
 
 Choose a **Fullscreen graphic** and click **Party Fullscreen** or press **F11**. Chaos reads the selected input at display refresh. Chaos2 uses the original spectrum meters and bass pulse. Both use the live keyboard colors. Silk, Horizon and Warp react to sudden changes in bass and across the spectrum before the keyboard meters smooth them out. Each hit drives motion and color sweeps using your selected color mode. These scenes reproduce the original five keyboard styles. For newer keyboard styles, they use the original spectrum for screen colors while the LEDs keep the selected style.
 
@@ -79,9 +81,9 @@ Switching to Lighting or a live Paint preview gives that view control of the key
 
 ### 2.4 Paint
 
-Click keys to toggle selection, drag across a group or use the shortcuts below the keyboard. **Deselect** clears the selection.
+Click keys to toggle selection, drag across a group or use the shortcuts below the keyboard. To select without a mouse, press **Tab** until the keyboard has focus, move with the arrow keys and press **Space** on each key. **Deselect** clears the selection.
 
-- **Solid** applies a swatch or custom color to selected keys. With no selection, all keys are painted.
+- **Solid** applies a swatch or custom color to selected keys. For an exact color, type a six-digit hex code such as `#4080FF` and press **Enter** or click **Paint**. With no selection, all keys are painted.
 - **Gradient** blends two or three colors. Choose a direction and enable **Selected keys only** to limit the fill to your selection.
 - **Themes** recolors the whole keyboard.
 
@@ -91,8 +93,8 @@ Turn off **Live preview on keyboard** to try edits on screen. Use **Save to Keyb
 
 Connect by USB and open **Keys**. Wait for **Keyboard data verified**. Reading a keyboard replaces the editor draft, so save offline work as a profile first.
 
-- **Assignments** lets you select a layer, click a key or the knob, choose an action and assign it. The base Fn key stays reserved.
-- **Macros** lets you record keys in the focused window, insert mouse or key events, edit delays and preview timing onscreen. Press **Esc** to stop recording. Assign the macro under **Assignments** to choose its repeat mode.
+- **Assignments** lets you select a layer, click a key or the knob, choose an action and assign it. You can also focus the keyboard with **Tab** and use the arrow keys to move between keys and the knob. A dot marks each custom assignment. Hover over a key or the knob to see its binding. The base Fn key stays reserved.
+- **Macros** lets you record keys in the focused window, insert mouse or key events, edit delays and preview timing onscreen. Choose **Movement** to insert a horizontal move, vertical move or wheel event. Press **Esc** to stop recording. Assign the macro under **Assignments** to choose its repeat mode.
 - **Profiles** saves the layers, macro library, timing and onboard paint together. Import and export use Studio JSON. Loading a profile replaces the draft.
 - **Onboard paint** lets you import the current Paint canvas or copy the stored layout back to Paint. After applying, **Show onboard colors** activates that layout and stops live streaming.
 - **Timing** offers sleep presets from 30 seconds to 30 minutes, Never, and debounce from 0 to 4 ms.
@@ -105,7 +107,16 @@ If Studio shows **Fn 1 needs repair**, an older sleep command has overwritten th
 
 Choose automatic detection, USB, wireless or Bluetooth. Click **Refresh** to rescan. Open **Device path** for the device node and bus. The wireless sleep timer supports 5, 15 or 30 minutes, or Never.
 
-**Reduce Motion** limits interface animations. Lighting effects and audio visualization continue. Device also includes the language selector, daemon startup option and optional update checks. On Windows, enable **Close to system tray** to hide Studio when closing its window. **Exit Studio** quits it. An update check looks for a newer GitHub release and leaves installation up to you.
+Under **Appearance**, choose **Dark**, **Light** or **System**. **System** follows your desktop.
+
+- **Reduce Transparency** restores solid backgrounds and controls. Leave it off for desktop blur and refractive controls on supported systems.
+- **Reduce Motion** limits transitions and moving reflections. Lighting effects and audio visualization continue.
+
+To see the blur, focus Studio over a colorful window. On Windows 11 22H2 or later, turn on **Settings → Personalization → Colors → Transparency effects**. Windows can flatten the backdrop when Studio loses focus. Contrast themes and disabled transparency keep Studio solid.
+
+On Linux, Studio asks the Wayland compositor for background blur using the background effect or KDE blur protocol. X11 and desktops without blur support keep an opaque workspace. Glass controls use OpenGL 3.3. The keyboard, labels and fullscreen visualizer stay sharp.
+
+Device also includes the language selector, daemon startup option and optional update checks. On Windows, enable **Close to system tray** to hide Studio when closing its window. **Exit Studio** quits it. An update check looks for a newer GitHub release and leaves installation up to you.
 
 ---
 

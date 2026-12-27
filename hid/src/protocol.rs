@@ -205,12 +205,15 @@ pub fn bycombo_wired_get_led_request() -> Vec<u8> {
 
 /// Build full Report ID 6 SetLED packet (520 bytes) for BY-COMBO Wired mode
 /// Preserve the other modes and device settings from GetLED.
-pub fn bycombo_wired_set_led_packet(current_led_128: Option<&[u8]>, settings: &EffectSettings) -> Vec<u8> {
+pub fn bycombo_wired_set_led_packet(
+    current_led_128: Option<&[u8]>,
+    settings: &EffectSettings,
+) -> Vec<u8> {
     let mut pkt = vec![0u8; 520];
     // 8-byte CDevG5KB::AccessData header:
     pkt[0] = 0x06; // Report ID 6
     pkt[1] = 0x04; // cmd = 4 (SetLED)
-    // SetLED passes zero as the subcommand. Keep the existing live-mode header.
+                   // SetLED passes zero as the subcommand. Keep the existing live-mode header.
     pkt[2] = u8::from(settings.mode.is_software_stream() || settings.mode == EffectMode::Music);
     pkt[3] = 0x00;
     pkt[4] = 0x01; // total_chunks = 1

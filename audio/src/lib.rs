@@ -5,7 +5,7 @@ pub mod visualizer;
 
 pub use capture::{AudioCapture, AudioError, AudioSource, AudioSourceInfo};
 pub use reaction::{MusicalFeatures, Reaction, ReactionAnalyzer, CHROMA_BINS, WAVEFORM_LEN};
-pub use spectrum::{AUDIO_BANDS, BAND_LABELS, FFT_SIZE, SpectrumAnalyzer};
+pub use spectrum::{SpectrumAnalyzer, AUDIO_BANDS, BAND_LABELS, FFT_SIZE};
 pub use visualizer::{
     ColorMode, ColorPalette, MusicRenderer, VisualizerConfig, VisualizerStyle, ZoneDirection,
 };

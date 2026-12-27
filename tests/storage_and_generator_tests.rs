@@ -31,15 +31,42 @@ fn test_persistent_config_roundtrip() {
 
 #[test]
 fn test_palette_closest_matcher() {
-    assert_eq!(PaletteColor::closest(Color::new(255, 0, 0)), PaletteColor::Red);
-    assert_eq!(PaletteColor::closest(Color::new(0, 255, 0)), PaletteColor::Green);
-    assert_eq!(PaletteColor::closest(Color::new(0, 0, 255)), PaletteColor::Blue);
-    assert_eq!(PaletteColor::closest(Color::new(0, 255, 255)), PaletteColor::Cyan);
-    assert_eq!(PaletteColor::closest(Color::new(255, 255, 0)), PaletteColor::Yellow);
-    assert_eq!(PaletteColor::closest(Color::new(255, 0, 255)), PaletteColor::Magenta);
-    assert_eq!(PaletteColor::closest(Color::new(255, 255, 255)), PaletteColor::White);
-    assert_eq!(PaletteColor::closest(Color::new(255, 50, 50)), PaletteColor::Red);
-    assert_eq!(PaletteColor::closest(Color::new(0, 240, 250)), PaletteColor::Cyan);
+    assert_eq!(
+        PaletteColor::closest(Color::new(255, 0, 0)),
+        PaletteColor::Red
+    );
+    assert_eq!(
+        PaletteColor::closest(Color::new(0, 255, 0)),
+        PaletteColor::Green
+    );
+    assert_eq!(
+        PaletteColor::closest(Color::new(0, 0, 255)),
+        PaletteColor::Blue
+    );
+    assert_eq!(
+        PaletteColor::closest(Color::new(0, 255, 255)),
+        PaletteColor::Cyan
+    );
+    assert_eq!(
+        PaletteColor::closest(Color::new(255, 255, 0)),
+        PaletteColor::Yellow
+    );
+    assert_eq!(
+        PaletteColor::closest(Color::new(255, 0, 255)),
+        PaletteColor::Magenta
+    );
+    assert_eq!(
+        PaletteColor::closest(Color::new(255, 255, 255)),
+        PaletteColor::White
+    );
+    assert_eq!(
+        PaletteColor::closest(Color::new(255, 50, 50)),
+        PaletteColor::Red
+    );
+    assert_eq!(
+        PaletteColor::closest(Color::new(0, 240, 250)),
+        PaletteColor::Cyan
+    );
 }
 
 #[test]
@@ -47,17 +74,31 @@ fn test_effect_mode_hardware_id_mappings() {
     use EffectMode::*;
     // First column of LedOpt in the AK820 MAX Wired and Thr KB.ini profiles.
     for (mode, id, solid) in [
-        (Static, 1, true), (Breathing, 2, true), (Spectrum, 3, false),
-        (Ejection, 4, true), (Rain, 5, true), (Kaleidoscope, 6, true),
-        (Ripple, 7, true), (Starry, 8, true), (KeyBreathing, 12, true),
-        (RetroSnake, 10, true), (NeonStream, 11, true), (SineWave, 13, true), (Windmill, 15, false),
-        (TopBottom, 16, false), (Cross, 17, false),
+        (Static, 1, true),
+        (Breathing, 2, true),
+        (Spectrum, 3, false),
+        (Ejection, 4, true),
+        (Rain, 5, true),
+        (Kaleidoscope, 6, true),
+        (Ripple, 7, true),
+        (Starry, 8, true),
+        (KeyBreathing, 12, true),
+        (RetroSnake, 10, true),
+        (NeonStream, 11, true),
+        (SineWave, 13, true),
+        (Windmill, 15, false),
+        (TopBottom, 16, false),
+        (Cross, 17, false),
     ] {
         assert_eq!(mode.mode_id(), id);
         assert_eq!(EffectMode::from_name(mode.name()), Some(mode));
         let settings = EffectSettings {
-            mode, brightness: 3, speed: 2, direction: Direction::Left,
-            custom_color: Some(Color::new(0, 245, 15)), ..Default::default()
+            mode,
+            brightness: 3,
+            speed: 2,
+            direction: Direction::Left,
+            custom_color: Some(Color::new(0, 245, 15)),
+            ..Default::default()
         };
         let palette = if solid { 1 } else { 7 };
         let mut expected = [0x42; 128];
@@ -96,17 +137,41 @@ fn test_effect_mode_hardware_id_mappings() {
 
     // Aliases
     assert_eq!(EffectMode::from_name("Rainbow"), Some(EffectMode::Spectrum));
-    assert_eq!(EffectMode::from_name("Respire"), Some(EffectMode::Breathing));
-    assert_eq!(EffectMode::from_name("Waterfall"), Some(EffectMode::TopBottom));
+    assert_eq!(
+        EffectMode::from_name("Respire"),
+        Some(EffectMode::Breathing)
+    );
+    assert_eq!(
+        EffectMode::from_name("Waterfall"),
+        Some(EffectMode::TopBottom)
+    );
     assert_eq!(EffectMode::from_name("Storm"), Some(EffectMode::Galloping));
     assert_eq!(EffectMode::from_name("Raindrops"), Some(EffectMode::Rain));
-    assert_eq!(EffectMode::from_name("Stars_twinkle"), Some(EffectMode::Starry));
+    assert_eq!(
+        EffectMode::from_name("Stars_twinkle"),
+        Some(EffectMode::Starry)
+    );
     assert_eq!(EffectMode::from_name("Lights Off"), Some(EffectMode::Off));
-    assert_eq!(EffectMode::from_name("randomgradient"), Some(EffectMode::TypingSplash));
-    assert_eq!(EffectMode::from_name("chaos"), Some(EffectMode::TypingRoulette));
-    assert_eq!(EffectMode::from_name("shockwave"), Some(EffectMode::TypingShockwave));
-    assert_eq!(EffectMode::from_name("heatmap"), Some(EffectMode::TypingHeatmap));
-    assert_eq!(EffectMode::from_name("matrix"), Some(EffectMode::TypingMatrix));
+    assert_eq!(
+        EffectMode::from_name("randomgradient"),
+        Some(EffectMode::TypingSplash)
+    );
+    assert_eq!(
+        EffectMode::from_name("chaos"),
+        Some(EffectMode::TypingRoulette)
+    );
+    assert_eq!(
+        EffectMode::from_name("shockwave"),
+        Some(EffectMode::TypingShockwave)
+    );
+    assert_eq!(
+        EffectMode::from_name("heatmap"),
+        Some(EffectMode::TypingHeatmap)
+    );
+    assert_eq!(
+        EffectMode::from_name("matrix"),
+        Some(EffectMode::TypingMatrix)
+    );
 }
 
 #[test]
@@ -134,13 +199,12 @@ fn test_typing_engine_simulation() {
     assert!(frame_thermal[21].r > 200); // Hot fire color
 }
 
-
 #[test]
 fn test_live_music_packet_framing() {
     let mut matrix = [Color::BLACK; TOTAL_LEDS];
-    matrix[0] = Color::new(255, 0, 0);   // Key 0 Red
-    matrix[1] = Color::new(0, 255, 0);   // Key 1 Green
-    matrix[2] = Color::new(0, 0, 255);   // Key 2 Blue
+    matrix[0] = Color::new(255, 0, 0); // Key 0 Red
+    matrix[1] = Color::new(0, 255, 0); // Key 1 Green
+    matrix[2] = Color::new(0, 0, 255); // Key 2 Blue
 
     let pkt = bycombo_wired_live_music_packet(&matrix);
     assert_eq!(pkt.len(), 520);
@@ -195,7 +259,10 @@ fn factory_previews_follow_keyboard_geometry_and_palette() {
     use EffectMode::*;
     let mut preview = FactoryPreview::default();
     let frame = |mode, t| {
-        let settings = EffectSettings { mode, ..Default::default() };
+        let settings = EffectSettings {
+            mode,
+            ..Default::default()
+        };
         FactoryPreview::default().frame(&settings, t)
     };
     let first = |name| find_key_by_name(name).unwrap().hw_idx;
@@ -203,18 +270,33 @@ fn factory_previews_follow_keyboard_geometry_and_palette() {
     assert_eq!(static_frame, frame(Static, 1.));
     assert!(KEYS.iter().all(|k| static_frame[k.hw_idx] != Color::BLACK));
     let solid = EffectSettings {
-        mode: Static, custom_color: Some(Color::new(245, 18, 0)), ..Default::default()
+        mode: Static,
+        custom_color: Some(Color::new(245, 18, 0)),
+        ..Default::default()
     };
     let red = preview.frame(&solid, 0.);
     assert!(KEYS.iter().all(|k| red[k.hw_idx] == Color::RED));
     let spectrum = frame(Spectrum, 1.);
-    assert!(KEYS.iter().all(|k| spectrum[k.hw_idx] == spectrum[first("g")]));
+    assert!(KEYS
+        .iter()
+        .all(|k| spectrum[k.hw_idx] == spectrum[first("g")]));
     let waterfall = frame(TopBottom, 1.);
     assert_eq!(waterfall[first("a")], waterfall[first("j")]);
     assert_ne!(waterfall[first("a")], waterfall[first("q")]);
     let mut seen = Vec::new();
-    for mode in [Spectrum, Breathing, Windmill, SineWave, TopBottom, Galloping,
-                 Rain, Cross, Starry, Kaleidoscope, Scroll] {
+    for mode in [
+        Spectrum,
+        Breathing,
+        Windmill,
+        SineWave,
+        TopBottom,
+        Galloping,
+        Rain,
+        Cross,
+        Starry,
+        Kaleidoscope,
+        Scroll,
+    ] {
         let a = frame(mode, 0.3);
         assert!(a.iter().any(|&c| c != Color::BLACK), "{mode:?}");
         assert_ne!(a, frame(mode, 1.1), "{mode:?}");
@@ -231,7 +313,10 @@ fn factory_key_effects_have_distinct_triggers_and_decay() {
     let mut preview = FactoryPreview::default();
     let dark = [Color::BLACK; TOTAL_LEDS];
     for mode in [KeyBreathing, Ejection, Ripple] {
-        let settings = EffectSettings { mode, ..Default::default() };
+        let settings = EffectSettings {
+            mode,
+            ..Default::default()
+        };
         assert_eq!(preview.frame(&settings, 0.), dark);
         preview.press(mode, key("g"), 0.);
         let f = preview.frame(&settings, 0.08);
@@ -256,7 +341,10 @@ fn masked_storm_and_scroll_stream_animated_frames_at_every_speed() {
         assert!(!mode.is_typing_reactive());
         for speed in 1..=5 {
             let settings = EffectSettings {
-                mode, speed, brightness: 3, custom_color: Some(Color::BLUE),
+                mode,
+                speed,
+                brightness: 3,
+                custom_color: Some(Color::BLUE),
                 ..Default::default()
             };
             let mut preview = FactoryPreview::default();

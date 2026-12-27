@@ -245,13 +245,13 @@ ak820ctl sleep --minutes 15
 
 ### Graphical Interface (`ak820-gui`)
 
-Open `ak820-gui` and choose a view in the toolbar. In narrow windows, settings move below the keyboard. Collapse **Keyboard preview** to make room.
+Open `ak820-gui` and choose a view in the left sidebar. Drag the inspector’s left edge to resize it, or use the top-right button to hide it. On narrow windows, settings move below the keyboard. Choose **Inspector** to jump directly to them.
 
-1. **Lighting** lets you preview built-in and typing effects, adjust brightness and speed, and choose a solid color or rainbow. **Pause Preview** freezes the on-screen animation.
+1. **Lighting** shows built-in and typing effects with keyboard thumbnails. Select an effect or step through the list with the arrows below the keyboard. Changes go live on the keyboard. **Pause Preview** freezes only the on-screen animation.
 2. **Audio** uses a 16-band spectrum and your desktop audio or microphone. Click **Start Visualizer**, choose a **Fullscreen graphic**, then click **Party Fullscreen** or press **F11**. Use **1–5** or the arrow keys to switch between Chaos, Chaos2, Silk, Horizon and Warp. Chaos and Chaos2 follow the live keyboard colors. Silk, Horizon and Warp use the original beat-driven motion and color sweeps. Press **Esc**, press **F11** again, or double-click the backdrop to return without stopping the lights. Update and restart `ak820d` with the GUI to keep randomized keyboard colors in sync with Chaos and Chaos2.
-3. **Paint** lets you select keys, apply solid colors, gradients or themes, and save the result to your keyboard.
+3. **Paint** lets you select keys with the mouse or the arrow keys and **Space**. Apply solid colors, gradients or themes, then save the result to your keyboard.
 4. **Keys** reads the wired keyboard and lets you edit assignments, macros, profiles, timing and onboard paint. Review pending changes before writing. See the [Keys guide](docs/USER_GUIDE.md#25-keys).
-5. **Device** shows connection, firmware and available battery data. It also includes language, startup, update and motion settings.
+5. **Device** shows connection, firmware and available battery data. Choose dark, light or system appearance, adjust transparency and motion independently, and manage language, startup and updates. [Appearance settings](docs/USER_GUIDE.md#26-device) cover desktop blur and the solid fallback.
 
 The Keys editor requires a USB cable. The [vendor comparison](docs/VENDOR_AUDIT.md) lists supported features and what still needs hardware testing.
 

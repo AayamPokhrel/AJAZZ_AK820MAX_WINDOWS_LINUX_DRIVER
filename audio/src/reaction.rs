@@ -445,16 +445,28 @@ impl KickDetector {
     fn feed_sample(&mut self, x: f32) {
         let y = self.lp2.process(self.lp1.process(self.hp.process(x)));
         let mag = y.abs();
-        let k = if mag > self.fast_env { self.att_k } else { self.rel_k };
+        let k = if mag > self.fast_env {
+            self.att_k
+        } else {
+            self.rel_k
+        };
         self.fast_env += (mag - self.fast_env) * k;
         self.slow_env += (self.fast_env - self.slow_env) * self.slow_k;
 
         let lm = self.lm_lp.process(self.lm_hp.process(x)).abs();
-        let klm = if lm > self.lm_env { self.att_k } else { self.lm_rel_k };
+        let klm = if lm > self.lm_env {
+            self.att_k
+        } else {
+            self.lm_rel_k
+        };
         self.lm_env += (lm - self.lm_env) * klm;
 
         let ax = x.abs();
-        let krms = if ax > self.rms_track { self.slow_k } else { self.rms_slow_k };
+        let krms = if ax > self.rms_track {
+            self.slow_k
+        } else {
+            self.rms_slow_k
+        };
         self.rms_track += (ax - self.rms_track) * krms;
 
         if self.fast_env > self.peak_ref {
@@ -524,7 +536,11 @@ impl KickDetector {
 
         let mut hit = false;
         let enough_signal = mix_prom && sub_dom >= 0.28 && log_fast > 0.22;
-        if !warming_up && self.hold == 0.0 && enough_signal && novelty > thresh && above_slow > 0.045
+        if !warming_up
+            && self.hold == 0.0
+            && enough_signal
+            && novelty > thresh
+            && above_slow > 0.045
         {
             let strength = ((novelty - thresh) * 3.0 + log_fast * 0.45).clamp(0.0, 1.0);
             let mix_scale = (env / (self.rms_track.max(0.024) * 0.72)).clamp(0.58, 1.15);
@@ -638,7 +654,13 @@ impl TempoPll {
         let dist = self.phase.min(1.0 - self.phase);
         let pulse = (-dist * dist * 34.0).exp()
             * (0.75 * self.confidence * active_scale + kick_env * 0.85).min(1.0);
-        (self.bpm, self.phase, pulse, self.confidence * active_scale, self.bar_phase)
+        (
+            self.bpm,
+            self.phase,
+            pulse,
+            self.confidence * active_scale,
+            self.bar_phase,
+        )
     }
 
     fn estimate_tempo(&mut self) {
@@ -871,7 +893,9 @@ impl ReactionAnalyzer {
                 edges.partition_point(|&edge| edge <= hz)
             })
             .collect();
-        let bin_freqs = (0..=n / 2).map(|k| k as f32 * rate as f32 / n as f32).collect();
+        let bin_freqs = (0..=n / 2)
+            .map(|k| k as f32 * rate as f32 / n as f32)
+            .collect();
         let window = (0..n)
             .map(|i| (std::f32::consts::PI * i as f32 / n as f32).sin().powi(2) * 4. / n as f32)
             .collect();
@@ -1032,7 +1056,9 @@ impl ReactionAnalyzer {
         self.features.kick = self.output.kick;
         self.features.snap = self.output.snap;
         self.features.sparkle = self.output.sparkle;
-        self.features.beat = (self.beat_env + 0.18 * pulse * conf * (self.beat_env * 2.5).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+        self.features.beat = (self.beat_env
+            + 0.18 * pulse * conf * (self.beat_env * 2.5).clamp(0.0, 1.0))
+        .clamp(0.0, 1.0);
         self.features.guitar = self.guitar_env;
         self.features.vocal = self.vocal_env * smoothstep(0.34, 0.64, self.vocal_conf);
         self.features.kick_hit = false;
@@ -1058,7 +1084,13 @@ impl ReactionAnalyzer {
         let d_fast = (-dt / 0.09).exp();
         let d_mid = (-dt / 0.12).exp();
         for (i, b) in self.output.bands.iter_mut().enumerate() {
-            *b *= if i < 4 { d_fast } else if i < 9 { d_mid } else { (-dt / 0.058).exp() };
+            *b *= if i < 4 {
+                d_fast
+            } else if i < 9 {
+                d_mid
+            } else {
+                (-dt / 0.058).exp()
+            };
         }
         self.output.bass *= d_fast;
         self.output.mids *= d_mid;
@@ -1184,7 +1216,11 @@ impl ReactionAnalyzer {
         }
         if self
             .chroma_fft
-            .process_with_scratch(&mut self.chroma_work, &mut self.chroma_spec, &mut self.chroma_scratch)
+            .process_with_scratch(
+                &mut self.chroma_work,
+                &mut self.chroma_spec,
+                &mut self.chroma_scratch,
+            )
             .is_err()
         {
             return;
@@ -1337,12 +1373,9 @@ impl ReactionAnalyzer {
         self.output.highs = body(&self.output.bands[11..]);
 
         // Sample-accurate 35–108 Hz Butterworth kick detection + closed-loop tempo phase gate.
-        let (kick_env, kick_nov, kick_hit) = self.kick_det.step_hop(
-            dt,
-            warming,
-            self.tempo.phase,
-            self.tempo.confidence,
-        );
+        let (kick_env, kick_nov, kick_hit) =
+            self.kick_det
+                .step_hop(dt, warming, self.tempo.phase, self.tempo.confidence);
         self.output.kick = kick_env;
 
         // Vibrato-resistant SuperFlux on unclipped log-compressed FFT magnitudes.
@@ -1437,11 +1470,8 @@ impl ReactionAnalyzer {
 
         // --- Tier 1: Unified Primary Beat Layer (kick + locked backbeat pulse) ---
         let dist_to_beat = beat_phase.min(1.0 - beat_phase);
-        let backbeat_hit = !kick_hit
-            && snap_hit
-            && confidence > 0.36
-            && dist_to_beat < 0.16
-            && snap_env > 0.48;
+        let backbeat_hit =
+            !kick_hit && snap_hit && confidence > 0.36 && dist_to_beat < 0.16 && snap_env > 0.48;
         let beat_hit = kick_hit || backbeat_hit;
         let beat_target = if kick_hit {
             kick_env
@@ -1477,7 +1507,8 @@ impl ReactionAnalyzer {
         let formant_mag = 0.22 * v_body_mag + 1.05 * v_form_mag;
         let mask_mag = 0.85 * g_warm + 0.65 * sub_mag + 0.75 * air_mag;
         let prominence = formant_mag / (formant_mag + mask_mag + 1e-4);
-        let vocal_rel = ((v_form_mag * 1.15 - floor * 0.4).max(0.0) / ref_ceiling * (0.72 + 0.28 * self.gain))
+        let vocal_rel = ((v_form_mag * 1.15 - floor * 0.4).max(0.0) / ref_ceiling
+            * (0.72 + 0.28 * self.gain))
             .clamp(0.0, 1.4);
 
         let tonal_gate = smoothstep(0.30, 0.66, tonality);
@@ -1498,8 +1529,14 @@ impl ReactionAnalyzer {
         self.vocal_conf += (vocal_ev - self.vocal_conf) * v_alpha;
         let vocal_gate = smoothstep(0.34, 0.60, self.vocal_conf);
         let vocal_target = (vocal_gate * (0.30 + 0.70 * vocal_rel.min(1.0))).clamp(0.0, 1.0);
-        let v_env_alpha =
-            1.0 - (-dt * if vocal_target > self.vocal_env { 18.0 } else { 8.0 }).exp();
+        let v_env_alpha = 1.0
+            - (-dt
+                * if vocal_target > self.vocal_env {
+                    18.0
+                } else {
+                    8.0
+                })
+            .exp();
         self.vocal_env += (vocal_target - self.vocal_env) * v_env_alpha;
         self.features.vocal = if vocal_gate > 0.001 {
             self.vocal_env.clamp(0.0, 1.0)
@@ -1543,11 +1580,18 @@ impl ReactionAnalyzer {
         } else {
             1.0
         };
-        let g_inst = (g_norm.powf(1.05) * (0.45 + 0.55 * tonality) * acapella_duck * silence_weight)
-            .clamp(0.0, 1.0);
+        let g_inst =
+            (g_norm.powf(1.05) * (0.45 + 0.55 * tonality) * acapella_duck * silence_weight)
+                .clamp(0.0, 1.0);
         let g_target = (g_inst * 0.80 + g_pluck_env * 0.45 * acapella_duck).clamp(0.0, 1.0);
-        let g_alpha =
-            1.0 - (-dt * if g_target > self.guitar_env { 32.0 } else { 9.5 }).exp();
+        let g_alpha = 1.0
+            - (-dt
+                * if g_target > self.guitar_env {
+                    32.0
+                } else {
+                    9.5
+                })
+            .exp();
         self.guitar_env += (g_target - self.guitar_env) * g_alpha;
         self.features.guitar = self.guitar_env;
 
@@ -1650,9 +1694,15 @@ mod tests {
             let mut counts = [0; 3];
             for chunk in samples.chunks(rate as usize / fps) {
                 let f = analyzer.process_features(chunk);
-                if f.kick_hit { counts[0] += 1; }
-                if f.snap_hit { counts[1] += 1; }
-                if f.sparkle_hit { counts[2] += 1; }
+                if f.kick_hit {
+                    counts[0] += 1;
+                }
+                if f.snap_hit {
+                    counts[1] += 1;
+                }
+                if f.sparkle_hit {
+                    counts[2] += 1;
+                }
             }
             assert_eq!(counts, [2, 2, 2], "{fps} fps");
         }
@@ -1694,7 +1744,8 @@ mod tests {
                     rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
                     let n = (rng as f32 / u32::MAX as f32) * 2.0 - 1.0;
                     let t = i as f32 / rate as f32;
-                    pcm[start + i] += 0.22 * (-t * 20.0).exp() * (0.6 * n + 0.4 * (TAU * 2200.0 * t).sin());
+                    pcm[start + i] +=
+                        0.22 * (-t * 20.0).exp() * (0.6 * n + 0.4 * (TAU * 2200.0 * t).sin());
                 }
             }
             beat_idx += 1;
@@ -1774,7 +1825,9 @@ mod tests {
             let start = (0.2 + k as f32 * 0.65) * rate as f32;
             for i in 0..(rate as usize * 55 / 100) {
                 let idx = start as usize + i;
-                if idx >= pcm.len() { break; }
+                if idx >= pcm.len() {
+                    break;
+                }
                 let t = i as f32 / rate as f32;
                 let env = (-t * 4.5).exp();
                 let freq = 48.0 + 100.0 * (-t * 42.0).exp();
@@ -1815,8 +1868,18 @@ mod tests {
         let lf = low.process_features(&[]);
         let hf = high.process_features(&[]);
         let nf = noise.process_features(&[]);
-        assert!(hf.centroid > lf.centroid + 0.35, "low={} high={}", lf.centroid, hf.centroid);
-        assert!(lf.tonality > nf.tonality + 0.25, "tone={} noise={}", lf.tonality, nf.tonality);
+        assert!(
+            hf.centroid > lf.centroid + 0.35,
+            "low={} high={}",
+            lf.centroid,
+            hf.centroid
+        );
+        assert!(
+            lf.tonality > nf.tonality + 0.25,
+            "tone={} noise={}",
+            lf.tonality,
+            nf.tonality
+        );
 
         let mut a4 = ReactionAnalyzer::new(rate, 1., 0.03);
         for chunk in tone(rate, 440., 360).chunks(480) {
@@ -1860,7 +1923,11 @@ mod tests {
             f.bpm,
             f.beat_confidence
         );
-        assert!(f.beat_confidence > 0.2, "low confidence {}", f.beat_confidence);
+        assert!(
+            f.beat_confidence > 0.2,
+            "low confidence {}",
+            f.beat_confidence
+        );
     }
 
     #[test]
@@ -1873,7 +1940,10 @@ mod tests {
         let q_energy: f32 = f.waveform_quad.iter().map(|v| v.abs()).sum();
         assert!(w_energy > 20.0 && q_energy > 20.0);
         assert!(f.waveform.iter().all(|v| v.is_finite() && v.abs() <= 1.0));
-        assert!(f.waveform_quad.iter().all(|v| v.is_finite() && v.abs() <= 1.0));
+        assert!(f
+            .waveform_quad
+            .iter()
+            .all(|v| v.is_finite() && v.abs() <= 1.0));
         let diff: f32 = f
             .waveform
             .iter()
@@ -1894,10 +1964,16 @@ mod tests {
         }
         a.soft_reset();
         let resumed = a.process_features(&mid_note[..1024]);
-        assert!(!resumed.kick_hit && !resumed.snap_hit && !resumed.sparkle_hit, "{resumed:?}");
+        assert!(
+            !resumed.kick_hit && !resumed.snap_hit && !resumed.sparkle_hit,
+            "{resumed:?}"
+        );
 
         // 2. Quiet ballad (peak ~0.07) vs loud compressed EDM (constant 0.30 bass + 0.85 kick)
-        for (label, pad_amp, kick_amp) in [("quiet", 0.012f32, 0.07f32), ("compressed", 0.24f32, 0.72f32)] {
+        for (label, pad_amp, kick_amp) in [
+            ("quiet", 0.012f32, 0.07f32),
+            ("compressed", 0.24f32, 0.72f32),
+        ] {
             let mut an = ReactionAnalyzer::new(rate, 0.6, 0.06);
             let total = rate as usize * 4;
             let period = rate as usize / 2; // 120 BPM

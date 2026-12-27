@@ -18,7 +18,7 @@ fn test_shinetek_status_parser() {
     resp[0..4].copy_from_slice(&[0xAA, 0x55, 0xCC, 0x33]);
     resp[4] = CMD_STATUS;
     resp[5] = 85; // 85% battery
-    resp[6] = 1;  // charging
+    resp[6] = 1; // charging
 
     let status = parse_shinetek_status(&resp).expect("should parse status");
     assert_eq!(status.battery_percentage, Some(85));

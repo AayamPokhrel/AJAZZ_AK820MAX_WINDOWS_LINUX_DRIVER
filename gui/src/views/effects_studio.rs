@@ -1,345 +1,424 @@
-use crate::ipc::HardwareCoordinator;
-use crate::theme::*;
-use ajazz_rgb::color::{Color, PaletteColor};
-use ajazz_rgb::effects::{EffectMode, EffectSettings};
-use ajazz_rgb::factory::FactoryPreview;
-use egui::{vec2, Ui};
-use std::str::FromStr;
-use std::sync::mpsc::{Receiver, TryRecvError};
-use std::time::SystemTime;
+//! Effects Studio inspector with `scrollEdgeEffect` list gliding cleanly behind frosted header/footer glass.
 
-pub struct EffectsStudioState {
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::time::Instant;
+
+use ajazz_rgb::color::{Color, PaletteColor};
+use ajazz_rgb::effects::{Direction, EffectMode, EffectSettings};
+use ajazz_rgb::factory::FactoryPreview;
+
+use crate::engine::math::{pos2, vec2, Align2, Pos2, Rect};
+use crate::engine::motion::Id;
+use crate::engine::paint::SurfaceKind;
+use crate::engine::text::FontSpec;
+use crate::engine::widgets::{taffy_row, TaffyItem, UiContext};
+use crate::ipc::HardwareCoordinator;
+use crate::theme::{self, tr};
+
+const BUILTIN_MODES: [EffectMode; 15] = [
+    EffectMode::Static,
+    EffectMode::Off,
+    EffectMode::Breathing,
+    EffectMode::Spectrum,
+    EffectMode::Rain,
+    EffectMode::Starry,
+    EffectMode::RetroSnake,
+    EffectMode::SineWave,
+    EffectMode::Scroll,
+    EffectMode::Windmill,
+    EffectMode::TopBottom,
+    EffectMode::Cross,
+    EffectMode::Galloping,
+    EffectMode::NeonStream,
+    EffectMode::Kaleidoscope,
+];
+
+const TYPING_MODES: [EffectMode; 11] = [
+    EffectMode::KeyBreathing,
+    EffectMode::Ejection,
+    EffectMode::Ripple,
+    EffectMode::TypingSplash,
+    EffectMode::TypingRoulette,
+    EffectMode::TypingShockwave,
+    EffectMode::TypingHeatmap,
+    EffectMode::TypingMatrix,
+    EffectMode::TypingLaser,
+    EffectMode::TypingSparks,
+    EffectMode::TypingAurora,
+];
+
+#[derive(Default)]
+pub struct EffectsState {
     pub current_settings: EffectSettings,
     pub preview: FactoryPreview,
-    pub is_custom_color: bool,
-    pub hex_input: String,
-    pub status_message: Option<(String, bool)>, // (message, is_success)
-    pending: Option<Receiver<Result<(), String>>>,
-    confirm_apply: bool,
-    rng_seed: u32,
+    pub status_message: Option<(String, bool)>,
+    typing_tab: bool,
+    pending_apply: Option<(Instant, Receiver<Result<(), String>>)>,
 }
 
-impl Default for EffectsStudioState {
-    fn default() -> Self {
-        let seed = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map(|d| d.as_micros() as u32)
-            .unwrap_or(0xFEED_FACE);
-
-        Self {
-            current_settings: EffectSettings::default(),
-            preview: FactoryPreview::default(),
-            is_custom_color: false,
-            hex_input: Color::WHITE.to_hex(),
-            status_message: None,
-            pending: None,
-            confirm_apply: false,
-            rng_seed: seed,
-        }
-    }
-}
-
-impl EffectsStudioState {
-    pub fn apply(&mut self, coordinator: &HardwareCoordinator, confirm: bool) {
-        self.pending = Some(coordinator.set_effect(&self.current_settings));
-        self.confirm_apply = confirm;
-        self.status_message = None;
-    }
-
-    fn poll_apply(&mut self) {
-        let Some(reply) = &self.pending else { return };
-        self.status_message = match reply.try_recv() {
-            Ok(Ok(())) => self
-                .confirm_apply
-                .then(|| ("Lighting sent to keyboard.".into(), true)),
-            Ok(Err(error)) => Some((error, false)),
-            Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => Some(("Lighting worker stopped.".into(), false)),
+impl EffectsState {
+    pub fn cycle(&mut self, dir: i32, hw: &HardwareCoordinator) {
+        let pool: &[EffectMode] = if self.current_settings.mode.is_typing_reactive() {
+            &TYPING_MODES
+        } else {
+            &BUILTIN_MODES
         };
-        self.pending = None;
+        let pos = pool
+            .iter()
+            .position(|&m| m == self.current_settings.mode)
+            .unwrap_or(0);
+        let next = ((pos as i32 + dir).rem_euclid(pool.len() as i32)) as usize;
+        self.current_settings.mode = pool[next];
+        self.typing_tab = self.current_settings.mode.is_typing_reactive();
+        let rx = hw.set_effect(&self.current_settings);
+        self.pending_apply = Some((Instant::now(), rx));
     }
 
-    pub fn random_color(&mut self) -> Color {
-        self.rng_seed = self.rng_seed.wrapping_mul(1664525).wrapping_add(1013904223);
-        let h = (self.rng_seed >> 8) as f32 / 16777216.0;
-        Color::from_hsv(h, 0.85, 1.0)
-    }
-}
-
-pub const QUICK_SWATCHES: &[(&str, Color)] = &[
-    ("Primary Blue", Color::new(168, 199, 250)),
-    ("Teal", Color::new(125, 218, 196)),
-    ("Sage Green", Color::new(140, 214, 155)),
-    ("Warm Amber", Color::new(242, 201, 102)),
-    ("Coral Pink", Color::new(242, 184, 181)),
-    ("Lavender", Color::new(208, 188, 255)),
-    ("Cyan", Color::new(0, 220, 240)),
-    ("Emerald", Color::new(46, 204, 113)),
-    ("Sky", Color::new(56, 189, 248)),
-    ("Indigo", Color::new(99, 102, 241)),
-    ("Rose", Color::new(244, 114, 182)),
-    ("Orange", Color::new(249, 115, 22)),
-    ("Ice Blue", Color::new(200, 235, 255)),
-    ("Pure White", Color::new(255, 255, 255)),
-];
-
-const BUILT_IN: &[(EffectMode, &str)] = &[
-    (EffectMode::Spectrum, "Spectrum"),
-    (EffectMode::Static, "Static"),
-    (EffectMode::Breathing, "Breathing"),
-    (EffectMode::Windmill, "Windmill"),
-    (EffectMode::SineWave, "Sine wave"),
-    (EffectMode::TopBottom, "Waterfall"),
-    (EffectMode::Galloping, "Storm"),
-    (EffectMode::Rain, "Raindrops"),
-    (EffectMode::Ripple, "Ripple"),
-    (EffectMode::Cross, "Blossom"),
-    (EffectMode::KeyBreathing, "Key reactive"),
-    (EffectMode::Starry, "Twinkle"),
-    (EffectMode::Ejection, "Flash away"),
-    (EffectMode::Kaleidoscope, "Kaleidoscope"),
-    (EffectMode::RetroSnake, "Retro snake"),
-    (EffectMode::NeonStream, "Neon stream"),
-    (EffectMode::Scroll, "Scroll"),
-    (EffectMode::Off, "Off"),
-];
-const TYPING: &[(EffectMode, &str)] = &[
-    (EffectMode::TypingSplash, "Gradient splash"),
-    (EffectMode::TypingRoulette, "Chaos roulette"),
-    (EffectMode::TypingShockwave, "Shockwave"),
-    (EffectMode::TypingHeatmap, "Heatmap"),
-    (EffectMode::TypingMatrix, "Matrix rain"),
-    (EffectMode::TypingLaser, "Crossfire"),
-    (EffectMode::TypingSparks, "Sparks"),
-    (EffectMode::TypingAurora, "Aurora"),
-];
-
-pub fn effect_name(mode: EffectMode) -> &'static str {
-    BUILT_IN
-        .iter()
-        .chain(TYPING)
-        .find(|e| e.0 == mode)
-        .map_or(mode.name(), |e| e.1)
-}
-
-const FACTORY_SWATCHES: &[(&str, Color)] = &[
-    ("Red", Color::RED),
-    ("Green", Color::GREEN),
-    ("Blue", Color::BLUE),
-    ("Yellow", Color::YELLOW),
-    ("Magenta", Color::MAGENTA),
-    ("Cyan", Color::CYAN),
-    ("White", Color::WHITE),
-];
-
-pub fn swatches(ui: &mut Ui, selected: Option<Color>) -> Option<Color> {
-    color_swatches(ui, selected, QUICK_SWATCHES)
-}
-
-/// User swatches are shared between Lighting and Paint, separate from firmware presets.
-pub fn saved_swatches(ui: &mut Ui, color: Color) -> Option<Color> {
-    let path = ajazz_rgb::PersistentConfig::config_path()?.with_file_name("colors.json");
-    let id = egui::Id::new("saved-colors");
-    let mut colors = ui
-        .data(|data| data.get_temp::<Vec<Color>>(id))
-        .unwrap_or_else(|| {
-            let mut list: Vec<Color> = std::fs::read(&path)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-                .unwrap_or_default();
-            list.truncate(35);
-            ui.data_mut(|data| data.insert_temp(id, list.clone()));
-            list
-        });
-    let selected = ui.push_id(id, |ui| {
-        let mut changed = false;
-        ui.horizontal_wrapped(|ui| {
-            if colors.contains(&color) {
-                if ui.small_button(tr("Remove saved color")).clicked() {
-                    colors.retain(|&c| c != color);
-                    changed = true;
+    pub fn poll_apply(&mut self) {
+        if let Some((_, rx)) = &self.pending_apply {
+            match rx.try_recv() {
+                Ok(Ok(())) => {
+                    self.status_message = Some(("Applied to keyboard.".into(), true));
+                    self.pending_apply = None;
                 }
-            } else if ui
-                .add_enabled(
-                    colors.len() < 35,
-                    egui::Button::new(tr("Save color")).small(),
-                )
-                .clicked()
-            {
-                colors.push(color);
-                changed = true;
+                Ok(Err(e)) => {
+                    self.status_message = Some((e, false));
+                    self.pending_apply = None;
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(_) => {
+                    self.status_message = Some(("Apply worker cancelled.".into(), false));
+                    self.pending_apply = None;
+                }
             }
-        });
-        if changed {
-            let result = std::fs::create_dir_all(path.parent().unwrap())
-                .and_then(|_| std::fs::write(&path, serde_json::to_vec_pretty(&colors)?));
-            if result.is_ok() {
-                ui.data_mut(|data| data.insert_temp(id, colors.clone()));
-            } else {
-                ui.colored_label(ERROR, "Could not save colors.");
-            }
-        }
-        if colors.is_empty() {
-            return None;
-        }
-        let labels: Vec<_> = colors.iter().map(|c| c.to_hex()).collect();
-        let items: Vec<_> = labels.iter().map(String::as_str).zip(colors).collect();
-        color_swatches(ui, Some(color), &items)
-    });
-    selected.inner
-}
-
-fn color_swatches(ui: &mut Ui, selected: Option<Color>, colors: &[(&str, Color)]) -> Option<Color> {
-    let mut result = None;
-    let width = ui.available_width() / 7.;
-    let height = colors.len().div_ceil(7) as f32 * 36.;
-    let (rect, _) =
-        ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
-    for (i, &(label, c)) in colors.iter().enumerate() {
-        let center = rect.min
-            + vec2(
-                (i % 7) as f32 * width + width / 2.,
-                (i / 7) as f32 * 36. + 18.,
-            );
-        let r = egui::Rect::from_center_size(center, vec2(width.min(34.), 34.));
-        let resp = ui
-            .interact(
-                r,
-                ui.make_persistent_id(("swatch", i)),
-                egui::Sense::click(),
-            )
-            .on_hover_text(label);
-        resp.widget_info(|| {
-            egui::WidgetInfo::selected(
-                egui::WidgetType::SelectableLabel,
-                true,
-                selected == Some(c),
-                label,
-            )
-        });
-        let radius = (width * 0.35).min(12.);
-        ui.painter()
-            .circle_filled(center, radius, egui::Color32::from_rgb(c.r, c.g, c.b));
-        if resp.hovered() || resp.has_focus() || selected == Some(c) {
-            ui.painter()
-                .circle_stroke(center, radius + 3., egui::Stroke::new(1.5_f32, TEXT));
-        }
-        if resp.clicked() {
-            result = Some(c);
         }
     }
-    result
 }
 
+pub fn effect_name(m: EffectMode) -> &'static str {
+    match m {
+        EffectMode::Static => "Static",
+        EffectMode::Off => "Off",
+        EffectMode::Breathing => "Breathe",
+        EffectMode::Spectrum => "Rainbow wave",
+        EffectMode::Ejection => "Flash away",
+        EffectMode::Rain => "Rain",
+        EffectMode::Kaleidoscope => "Kaleidoscope",
+        EffectMode::Ripple => "Ripple",
+        EffectMode::Starry => "Starlight",
+        EffectMode::RetroSnake => "Snake",
+        EffectMode::KeyBreathing => "Reactive",
+        EffectMode::SineWave => "Sine",
+        EffectMode::Scroll => "Shadow",
+        EffectMode::Windmill => "Windmill",
+        EffectMode::TopBottom => "Waterfall",
+        EffectMode::Cross => "Blossom",
+        EffectMode::Galloping => "Storm",
+        EffectMode::NeonStream => "Neon",
+        EffectMode::TypingSplash => "Gradient splash",
+        EffectMode::TypingRoulette => "Chaos roulette",
+        EffectMode::TypingShockwave => "Shockwave",
+        EffectMode::TypingHeatmap => "Heatmap",
+        EffectMode::TypingMatrix => "Matrix rain",
+        EffectMode::TypingLaser => "Crossfire",
+        EffectMode::TypingSparks => "Sparks",
+        EffectMode::TypingAurora => "Aurora",
+        _ => "Effect",
+    }
+}
+
+/// Render Effects Studio inside `rect` with true `scrollEdgeEffect` where the preset list glides
+/// directly under translucent frosted top category pill & bottom parameter/CTA glass panel.
 pub fn render_effects_studio(
-    ui: &mut Ui,
-    state: &mut EffectsStudioState,
-    coordinator: &mut HardwareCoordinator,
+    ui: &mut UiContext,
+    rect: Rect,
+    state: &mut EffectsState,
+    hw: &mut HardwareCoordinator,
 ) {
-    title(ui, "Lighting");
-    let mut typing = state.current_settings.mode.to_typing_mode().is_some();
-    let mut changed = segment(
-        ui,
-        "family",
-        &mut typing,
-        &[(false, "Built-in"), (true, "Typing")],
+    let header_h = 74.0;
+    let mode = state.current_settings.mode;
+    let shows_params = !matches!(mode, EffectMode::Off);
+    let has_speed = !matches!(mode, EffectMode::Static | EffectMode::Off);
+    let is_rainbow = state.current_settings.palette_color == PaletteColor::Rainbow
+        && state.current_settings.custom_color.is_none();
+    let has_color = mode.supports_solid() && (!is_rainbow || matches!(mode, EffectMode::Static));
+    let footer_h = if !shows_params {
+        86.0
+    } else if has_speed && has_color {
+        232.0
+    } else {
+        172.0
+    };
+
+    let list_modes: &[EffectMode] = if state.typing_tab {
+        &TYPING_MODES
+    } else {
+        &BUILTIN_MODES
+    };
+    // 1) Scroll list stays strictly above bottom parameter controls so text never collides,
+    // while allowing top items to tuck gently underneath the translucent top bar (`scrollEdgeEffect`).
+    let row_h = 36.0;
+    let gap = 4.0;
+    let list_viewport = Rect::from_min_max(
+        pos2(rect.min.x, rect.min.y + header_h - 6.0),
+        pos2(
+            rect.max.x,
+            (rect.max.y - footer_h - 6.0).max(rect.min.y + header_h),
+        ),
     );
-    let effects = if typing { TYPING } else { BUILT_IN };
-    let s = &mut state.current_settings;
-    if changed {
-        s.mode = effects[0].0;
-    }
-    changed |= picker(ui, "Effect", &mut s.mode, effects);
-    if s.mode != EffectMode::Off {
-        divider(ui);
-        changed |= slider(ui, "Brightness", &mut s.brightness, 1..=5, 1.);
-        if !typing {
-            if s.mode != EffectMode::Static {
-                changed |= slider(ui, "Speed", &mut s.speed, 1..=5, 1.);
-            }
-            if s.mode.needs_factory_stream() {
-                caption(ui, "This effect runs through ak820d in the background.");
-            }
-            if s.mode.is_typing_reactive() {
-                caption(
-                    ui,
-                    "Press a key while this window is focused to preview the effect.",
-                );
+    let content_h = list_modes.len() as f32 * (row_h + gap) + 16.0;
+    let scroll_off = ui.begin_scroll_area(
+        Id::new(("effects_scroll", state.typing_tab)),
+        list_viewport,
+        content_h,
+    );
+    let mut item_y = list_viewport.min.y + 10.0 - scroll_off;
+    for &m in list_modes {
+        let item_r = Rect::from_min_size(
+            pos2(list_viewport.min.x + 2.0, item_y),
+            vec2(list_viewport.width() - 10.0, row_h),
+        );
+        if item_r.max.y >= list_viewport.min.y && item_r.min.y <= list_viewport.max.y {
+            let preview_cfg = EffectSettings {
+                mode: m,
+                brightness: state.current_settings.brightness.max(3),
+                ..state.current_settings.clone()
+            };
+            let sample = state.preview.frame(&preview_cfg, 1.2);
+            let sel = state.current_settings.mode == m;
+            if super::keycaps::preset(
+                ui,
+                Id::new(("eff_mode", effect_name(m))),
+                item_r,
+                effect_name(m),
+                &sample,
+                sel,
+            )
+            .clicked
+            {
+                state.current_settings.mode = m;
+                state.status_message = None;
             }
         }
-        if typing {
-            caption(
-                ui,
-                "Typing effects use ak820d, which starts automatically when needed.",
-            );
-        } else if s.mode.supports_solid() {
-            divider(ui);
-            ui.label(tr("Color"));
-            if segment(
-                ui,
-                "color_mode",
-                &mut state.is_custom_color,
-                &[(false, "Rainbow"), (true, "Solid")],
-            ) {
-                s.custom_color = state
-                    .is_custom_color
-                    .then(|| Color::from_str(&state.hex_input).unwrap_or(Color::WHITE));
-                s.palette_color = PaletteColor::Rainbow;
-                changed = true;
-            }
-            if state.is_custom_color {
-                let mut c = s.custom_color.unwrap_or(Color::WHITE);
-                let mut picked = false;
-                if let Some(next) =
-                    color_swatches(ui, s.hardware_palette().to_color(), FACTORY_SWATCHES)
-                {
-                    c = next;
-                    picked = true;
-                }
-                ui.horizontal(|ui| {
-                    picked |= color_well(ui, &mut c);
-                    let field = ui.add(
-                        egui::TextEdit::singleline(&mut state.hex_input)
-                            .desired_width(82.)
-                            .char_limit(7),
-                    );
-                    if field.changed() {
-                        if let Ok(next) = Color::from_str(&state.hex_input) {
-                            c = next;
-                            changed = true;
-                        }
-                    }
-                    if ui.button(tr("Random")).clicked() {
-                        c = state.random_color();
-                        picked = true;
-                    }
-                });
-                if let Some(saved) = saved_swatches(ui, c) {
-                    c = saved;
-                    picked = true;
-                }
-                if picked {
-                    state.hex_input = c.to_hex();
-                    changed = true;
-                }
-                state.current_settings.custom_color = Some(c);
-                if Color::from_str(&state.hex_input).is_err() {
-                    ui.colored_label(ERROR, "Enter a hex color like #4080FF.");
-                } else if PaletteColor::closest(c).to_color() != Some(c) {
-                    let palette = state.current_settings.hardware_palette();
-                    caption(
-                        ui,
-                        &format!("Nearest keyboard preset is {}.", palette.name()),
-                    );
-                }
+        item_y += row_h + gap;
+    }
+    ui.end_scroll_area(Id::new(("effects_scroll", state.typing_tab)), list_viewport);
+
+    // 2) Top floating translucent frosted header (`Effects` + `Built-in | Typing`) refracting list behind!
+    let top_rect = Rect::from_min_size(rect.min, vec2(rect.width(), header_h));
+    ui.glass_surface(top_rect, 14.0, SurfaceKind::Card, 0.15, None);
+    ui.draw.text(
+        pos2(top_rect.min.x + 12.0, top_rect.min.y + 10.0),
+        Align2::LEFT_TOP,
+        tr("Effects"),
+        FontSpec::title(18.0),
+        ui.palette.text_primary,
+    );
+    let mut tab_idx = usize::from(state.typing_tab);
+    let seg_r = Rect::from_min_size(
+        pos2(top_rect.min.x + 10.0, top_rect.min.y + 38.0),
+        vec2(top_rect.width() - 20.0, 30.0),
+    );
+    if ui
+        .segmented(
+            Id::new("eff_category"),
+            seg_r,
+            &[tr("Built-in"), tr("Typing")],
+            &mut tab_idx,
+        )
+        .changed
+    {
+        state.typing_tab = tab_idx == 1;
+        state.current_settings.mode = if state.typing_tab {
+            EffectMode::TypingMatrix
+        } else {
+            EffectMode::Spectrum
+        };
+    }
+
+    // 3) Bottom floating translucent glass parameter cluster (`scrollEdgeEffect` bottom bar)
+    let bot_rect = Rect::from_min_size(
+        pos2(rect.min.x, rect.max.y - footer_h),
+        vec2(rect.width(), footer_h),
+    );
+    ui.glass_surface(bot_rect, 14.0, SurfaceKind::Card, 0.18, None);
+    let inner = bot_rect.shrink2(vec2(12.0, 10.0));
+    let mut fy = inner.min.y;
+
+    if shows_params {
+        let row = taffy_row(
+            Rect::from_min_size(pos2(inner.min.x, fy), vec2(inner.width(), 20.0)),
+            &[TaffyItem::Grow(1.0), TaffyItem::Fixed(34.0)],
+            6.0,
+        );
+        ui.draw.text(
+            row[0].left_center(),
+            Align2::LEFT_CENTER,
+            tr("Brightness"),
+            FontSpec::body(12.5),
+            ui.palette.text_secondary,
+        );
+        ui.draw.text(
+            row[1].right_center(),
+            Align2::RIGHT_CENTER,
+            format!("{}", state.current_settings.brightness),
+            FontSpec::tabular(12.5),
+            ui.palette.text_primary,
+        );
+        fy += 18.0;
+        let mut br = state.current_settings.brightness as f32;
+        if ui
+            .slider(
+                Id::new("eff_bright"),
+                Rect::from_min_size(pos2(inner.min.x + 4.0, fy), vec2(inner.width() - 8.0, 20.0)),
+                &mut br,
+                1.0..=5.0,
+                Some(1.0),
+            )
+            .changed
+        {
+            state.current_settings.brightness = br.round() as u8;
+        }
+        fy += 24.0;
+    }
+
+    if has_speed {
+        let row = taffy_row(
+            Rect::from_min_size(pos2(inner.min.x, fy), vec2(inner.width(), 20.0)),
+            &[TaffyItem::Grow(1.0), TaffyItem::Fixed(34.0)],
+            6.0,
+        );
+        ui.draw.text(
+            row[0].left_center(),
+            Align2::LEFT_CENTER,
+            tr("Speed"),
+            FontSpec::body(12.5),
+            ui.palette.text_secondary,
+        );
+        ui.draw.text(
+            row[1].right_center(),
+            Align2::RIGHT_CENTER,
+            format!("{}", state.current_settings.speed),
+            FontSpec::tabular(12.5),
+            ui.palette.text_primary,
+        );
+        fy += 18.0;
+        let mut sp = state.current_settings.speed as f32;
+        if ui
+            .slider(
+                Id::new("eff_speed"),
+                Rect::from_min_size(pos2(inner.min.x + 4.0, fy), vec2(inner.width() - 8.0, 20.0)),
+                &mut sp,
+                1.0..=5.0,
+                Some(1.0),
+            )
+            .changed
+        {
+            state.current_settings.speed = sp.round() as u8;
+        }
+        fy += 24.0;
+
+        let mut dir_idx = usize::from(state.current_settings.direction == Direction::Left);
+        if ui
+            .segmented(
+                Id::new("eff_dir"),
+                Rect::from_min_size(pos2(inner.min.x, fy), vec2(inner.width(), 26.0)),
+                &[tr("Left to right"), tr("Right to left")],
+                &mut dir_idx,
+            )
+            .changed
+        {
+            state.current_settings.direction = if dir_idx == 1 {
+                Direction::Left
+            } else {
+                Direction::Right
+            };
+        }
+        fy += 30.0;
+    }
+
+    if mode.supports_solid() && !matches!(mode, EffectMode::Static) {
+        let mut rb = is_rainbow;
+        ui.draw.text(
+            pos2(inner.min.x, fy + 13.0),
+            Align2::LEFT_CENTER,
+            tr("Rainbow"),
+            FontSpec::body(12.5),
+            ui.palette.text_secondary,
+        );
+        if ui
+            .toggle(
+                Id::new("eff_rainbow"),
+                Rect::from_min_size(pos2(inner.max.x - 44.0, fy), vec2(44.0, 26.0)),
+                &mut rb,
+            )
+            .changed
+        {
+            if rb {
+                state.current_settings.palette_color = PaletteColor::Rainbow;
+                state.current_settings.custom_color = None;
+            } else {
+                state.current_settings.custom_color = Some(Color::new(0, 175, 255));
+                state.current_settings.palette_color = PaletteColor::Blue;
             }
         }
+        fy += 30.0;
     }
-    ui.add_space(8.);
-    let apply = action(ui, "Apply to Keyboard", true);
-    if changed || apply {
-        state.apply(coordinator, apply);
+
+    if has_color && !matches!(mode, EffectMode::Off) {
+        let c_row = taffy_row(
+            Rect::from_min_size(pos2(inner.min.x, fy), vec2(inner.width(), 24.0)),
+            &[TaffyItem::Grow(1.0), TaffyItem::Fixed(40.0)],
+            8.0,
+        );
+        ui.draw.text(
+            c_row[0].left_center(),
+            Align2::LEFT_CENTER,
+            tr("Color"),
+            FontSpec::body(12.5),
+            ui.palette.text_secondary,
+        );
+        let cur = state
+            .current_settings
+            .custom_color
+            .unwrap_or(Color::new(0, 175, 255));
+        let mut rgb = [cur.r, cur.g, cur.b];
+        if ui
+            .color_swatch(Id::new("eff_color"), c_row[1], &mut rgb)
+            .changed
+        {
+            let chosen = Color::new(rgb[0], rgb[1], rgb[2]);
+            state.current_settings.custom_color = Some(chosen);
+            state.current_settings.palette_color = PaletteColor::closest(chosen);
+        }
     }
-    state.poll_apply();
-    notice(ui, &state.status_message);
+
+    let apply_r = Rect::from_min_size(
+        pos2(inner.min.x, inner.max.y - 34.0),
+        vec2(inner.width(), 34.0),
+    );
+    if ui
+        .primary_button(Id::new("eff_apply"), apply_r, tr("Apply to Keyboard"))
+        .clicked
+    {
+        state.pending_apply = Some((Instant::now(), hw.set_effect(&state.current_settings)));
+    }
+
+    if let Some((msg, ok)) = &state.status_message {
+        ui.draw.text(
+            pos2(inner.min.x, apply_r.min.y - 12.0),
+            Align2::LEFT_CENTER,
+            msg.as_str(),
+            FontSpec::caption(11.0),
+            if *ok {
+                theme::success_ink(ui.palette.dark)
+            } else {
+                theme::danger_ink(ui.palette.dark)
+            },
+        );
+    }
+}
+
+pub fn saved_swatches(ui: &mut UiContext, pos: Pos2, width: f32, current: Color) -> Option<Color> {
+    super::keyboard_canvas::quick_swatches(ui, pos, width, current)
 }

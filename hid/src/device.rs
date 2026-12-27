@@ -39,7 +39,10 @@ impl AjazzDevice {
                 .iter()
                 .find(|d| d.devnode == path || d.name == path)
                 .ok_or_else(|| {
-                    DeviceError::NotFound(format!("Device path {} not matched as an Ajazz keyboard", path))
+                    DeviceError::NotFound(format!(
+                        "Device path {} not matched as an Ajazz keyboard",
+                        path
+                    ))
                 })?
                 .clone();
 
@@ -67,7 +70,10 @@ impl AjazzDevice {
                     device_info: selected.clone(),
                 });
             } else {
-                warn!("Preferred mode {:?} not currently detected; checking available modes", mode);
+                warn!(
+                    "Preferred mode {:?} not currently detected; checking available modes",
+                    mode
+                );
             }
         }
 
@@ -150,9 +156,12 @@ impl AjazzDevice {
                 std::thread::sleep(Duration::from_millis(50));
                 let resp = t.read_packet(Duration::from_millis(300))?;
                 match resp {
-                    Some(bytes) => parse_shinetek_status(&bytes)
-                        .ok_or_else(|| DeviceError::Protocol("invalid Shinetek status payload".into())),
-                    None => Err(DeviceError::Protocol("timeout waiting for device status".into())),
+                    Some(bytes) => parse_shinetek_status(&bytes).ok_or_else(|| {
+                        DeviceError::Protocol("invalid Shinetek status payload".into())
+                    }),
+                    None => Err(DeviceError::Protocol(
+                        "timeout waiting for device status".into(),
+                    )),
                 }
             }
             ProtocolVariant::ByComboWireless => {
@@ -181,7 +190,9 @@ impl AjazzDevice {
 
     pub fn set_lighting(&self, settings: &EffectSettings) -> Result<(), DeviceError> {
         if settings.mode.needs_factory_stream() {
-            return Err(DeviceError::Protocol("This effect needs live frames from ak820d".into()));
+            return Err(DeviceError::Protocol(
+                "This effect needs live frames from ak820d".into(),
+            ));
         }
         let mut t = self.transport.lock().unwrap();
         match self.device_info.protocol {
@@ -264,11 +275,18 @@ impl AjazzDevice {
         Ok(())
     }
 
-    pub fn set_custom_matrix(&self, matrix: &[Color; TOTAL_LEDS], brightness: u8) -> Result<(), DeviceError> {
+    pub fn set_custom_matrix(
+        &self,
+        matrix: &[Color; TOTAL_LEDS],
+        brightness: u8,
+    ) -> Result<(), DeviceError> {
         let mut t = self.transport.lock().unwrap();
         match self.device_info.protocol {
             ProtocolVariant::ShinetekEvision => {
-                let mode_pkt = build_shinetek_packet(CMD_SET_LIGHT, &[23, brightness.clamp(1, 5) - 1, 0, 0, 0]);
+                let mode_pkt = build_shinetek_packet(
+                    CMD_SET_LIGHT,
+                    &[23, brightness.clamp(1, 5) - 1, 0, 0, 0],
+                );
                 t.write_packet(&mode_pkt)?;
                 std::thread::sleep(Duration::from_millis(20));
 
@@ -313,10 +331,10 @@ impl AjazzDevice {
 
     pub fn set_sleep_timeout(&self, minutes: u8) -> Result<(), DeviceError> {
         let idx = match minutes {
-            0 => 3,       // Never
-            1..=5 => 0,   // 5min
-            6..=15 => 1,  // 15min
-            _ => 2,       // 30min
+            0 => 3,      // Never
+            1..=5 => 0,  // 5min
+            6..=15 => 1, // 15min
+            _ => 2,      // 30min
         };
 
         let mut t = self.transport.lock().unwrap();
@@ -334,8 +352,10 @@ impl AjazzDevice {
                 crate::board::update_timing(t.as_mut(), Some(u16::from(minutes) * 60), None)?;
             }
         }
-        info!("Set keyboard sleep timeout to {} min (index {})", minutes, idx);
+        info!(
+            "Set keyboard sleep timeout to {} min (index {})",
+            minutes, idx
+        );
         Ok(())
     }
 }
-

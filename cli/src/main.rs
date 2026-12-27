@@ -2,7 +2,7 @@ mod client;
 
 use ajazz_audio::capture::AudioSource;
 use ajazz_audio::visualizer::ColorPalette;
-use ajazz_audio::{AudioCapture, FFT_SIZE, MusicRenderer, SpectrumAnalyzer, VisualizerStyle};
+use ajazz_audio::{AudioCapture, MusicRenderer, SpectrumAnalyzer, VisualizerStyle, FFT_SIZE};
 use ajazz_hid::{enumerate_devices, AjazzDevice, HardwareConnection, PowerState};
 use ajazz_rgb::color::{Color, PaletteColor};
 use ajazz_rgb::effects::{Direction, EffectMode, EffectSettings};
@@ -67,7 +67,11 @@ enum Commands {
         speed: Option<u8>,
         #[arg(long, help = "Direction (left or right)")]
         direction: Option<String>,
-        #[arg(short, long, help = "Base color (hex or name: red, green, blue, rainbow, etc.)")]
+        #[arg(
+            short,
+            long,
+            help = "Base color (hex or name: red, green, blue, rainbow, etc.)"
+        )]
         color: Option<String>,
     },
 
@@ -77,31 +81,68 @@ enum Commands {
         color: String,
     },
 
-    #[command(about = "Start audio-reactive music RGB visualization (Desktop Audio Loopback by default)")]
+    #[command(
+        about = "Start audio-reactive music RGB visualization (Desktop Audio Loopback by default)"
+    )]
     Music {
-        #[arg(short, long, default_value = "spectrum", help = "Style: spectrum, pulse, wave, passion, matrix, snow, voice, stream, pearls, mountains, cymatics, ripple-tank, aurora, oscilloscope, sonar, synapse")]
+        #[arg(
+            short,
+            long,
+            default_value = "spectrum",
+            help = "Style: spectrum, pulse, wave, passion, matrix, snow, voice, stream, pearls, mountains, cymatics, ripple-tank, aurora, oscilloscope, sonar, synapse"
+        )]
         style: String,
         #[arg(short, long, help = "Optional custom color tint (hex or name)")]
         color: Option<String>,
-        #[arg(short, long, help = "Color palette: classic, cyberpunk, thermal, oceanic")]
+        #[arg(
+            short,
+            long,
+            help = "Color palette: classic, cyberpunk, thermal, oceanic"
+        )]
         palette: Option<String>,
-        #[arg(long, help = "Dynamic color mode: classic, cyberpunk, thermal, oceanic, beat, cycle, mosaic, horizontalzone, verticalzone, radialzone, diagonalzone")]
+        #[arg(
+            long,
+            help = "Dynamic color mode: classic, cyberpunk, thermal, oceanic, beat, cycle, mosaic, horizontalzone, verticalzone, radialzone, diagonalzone"
+        )]
         color_mode: Option<String>,
         #[arg(short, long, default_value_t = 60, help = "Target FPS (10..=90)")]
         fps: u32,
-        #[arg(long, default_value_t = 1.2, help = "Audio sensitivity multiplier factor (0.1..=5.0)")]
+        #[arg(
+            long,
+            default_value_t = 1.2,
+            help = "Audio sensitivity multiplier factor (0.1..=5.0)"
+        )]
         sensitivity: f32,
-        #[arg(long, default_value_t = 0.04, help = "Noise gate threshold to suppress background hum (0.0..=0.40)")]
+        #[arg(
+            long,
+            default_value_t = 0.04,
+            help = "Noise gate threshold to suppress background hum (0.0..=0.40)"
+        )]
         noise_gate: f32,
-        #[arg(long, default_value_t = 2.8, help = "Decay ballistics speed (1.0..=6.0)")]
+        #[arg(
+            long,
+            default_value_t = 2.8,
+            help = "Decay ballistics speed (1.0..=6.0)"
+        )]
         decay: f32,
         #[arg(long, default_value_t = true, help = "Hold peak indicator ticks")]
         peak_hold: bool,
-        #[arg(long, default_value_t = 1.5, help = "Morph speed for random zone gradients (0.1..=5.0)")]
+        #[arg(
+            long,
+            default_value_t = 1.5,
+            help = "Morph speed for random zone gradients (0.1..=5.0)"
+        )]
         morph_speed: f32,
-        #[arg(long, default_value = "system", help = "Audio source: system (desktop audio loopback), mic (microphone), or custom device name")]
+        #[arg(
+            long,
+            default_value = "system",
+            help = "Audio source: system (desktop audio loopback), mic (microphone), or custom device name"
+        )]
         source: String,
-        #[arg(long, help = "Send to background daemon instead of running in foreground")]
+        #[arg(
+            long,
+            help = "Send to background daemon instead of running in foreground"
+        )]
         daemon: bool,
     },
 
@@ -119,7 +160,9 @@ enum Commands {
         minutes: u8,
     },
 
-    #[command(about = "Interact with the background daemon (status, stop, shuffle-zones, reroll-mosaic)")]
+    #[command(
+        about = "Interact with the background daemon (status, stop, shuffle-zones, reroll-mosaic)"
+    )]
     Daemon {
         #[arg(help = "Action: ping, status, stop-music, shuffle-zones, reroll-mosaic, shutdown")]
         action: String,
@@ -133,7 +176,10 @@ async fn main() -> anyhow::Result<()> {
         .try_init();
 
     let cli = Cli::parse();
-    let pref_mode = cli.mode.as_deref().and_then(HardwareConnection::from_str_case);
+    let pref_mode = cli
+        .mode
+        .as_deref()
+        .and_then(HardwareConnection::from_str_case);
     let dev_override = cli.device.as_deref();
 
     // If explicit mode or device was provided, notify daemon if available

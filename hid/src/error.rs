@@ -31,4 +31,3 @@ pub enum DeviceError {
     #[error("invalid parameter: {0}")]
     InvalidParameter(String),
 }
-

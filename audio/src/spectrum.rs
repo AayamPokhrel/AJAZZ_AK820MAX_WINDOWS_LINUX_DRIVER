@@ -11,8 +11,8 @@ pub const PEAK_FALL_SPEED: f32 = 1.8;
 
 /// Calibrated 16-band center frequency labels (Hz)
 pub const BAND_LABELS: [&str; AUDIO_BANDS] = [
-    "30", "60", "110", "180", "280", "450", "700", "1.1k",
-    "1.8k", "2.8k", "4.2k", "6k", "8.5k", "11.5k", "14k", "18k",
+    "30", "60", "110", "180", "280", "450", "700", "1.1k", "1.8k", "2.8k", "4.2k", "6k", "8.5k",
+    "11.5k", "14k", "18k",
 ];
 
 /// Fast envelopes for motion. The LED meters have a separate, user-set decay.
@@ -97,8 +97,8 @@ impl ClassicMeters {
             };
             let rise = (amplitude - self.recent[i]).max(0.);
             self.recent[i] += (amplitude - self.recent[i]) * average_weight;
-            self.dynamics.bands[i] = (self.dynamics.bands[i] * fast_decay)
-                .max((amplitude * 0.68 + rise * 0.85).min(1.));
+            self.dynamics.bands[i] =
+                (self.dynamics.bands[i] * fast_decay).max((amplitude * 0.68 + rise * 0.85).min(1.));
             if i < 4 {
                 bass_rise = bass_rise.max(rise);
             }
@@ -184,14 +184,15 @@ impl SpectrumAnalyzer {
 
         let hanning_window: Vec<f32> = (0..FFT_SIZE)
             .map(|i| {
-                0.5 * (1.0 - (2.0 * std::f32::consts::PI * i as f32 / (FFT_SIZE as f32 - 1.0)).cos())
+                0.5 * (1.0
+                    - (2.0 * std::f32::consts::PI * i as f32 / (FFT_SIZE as f32 - 1.0)).cos())
             })
             .collect();
 
         // 16 Logarithmic ISO bands spanning 25 Hz to 20,000 Hz
         let band_edges_hz: [f32; AUDIO_BANDS + 1] = [
-            25.0, 50.0, 85.0, 140.0, 230.0, 360.0, 580.0, 900.0,
-            1400.0, 2200.0, 3500.0, 5200.0, 7500.0, 10500.0, 13500.0, 16500.0, 20000.0,
+            25.0, 50.0, 85.0, 140.0, 230.0, 360.0, 580.0, 900.0, 1400.0, 2200.0, 3500.0, 5200.0,
+            7500.0, 10500.0, 13500.0, 16500.0, 20000.0,
         ];
 
         let freq_step = sample_rate as f32 / FFT_SIZE as f32;
@@ -352,7 +353,11 @@ impl SpectrumAnalyzer {
 
         if self
             .fft
-            .process_with_scratch(&mut self.fft_input, &mut self.fft_output, &mut self.fft_scratch)
+            .process_with_scratch(
+                &mut self.fft_input,
+                &mut self.fft_output,
+                &mut self.fft_scratch,
+            )
             .is_err()
         {
             return self.levels;
@@ -424,7 +429,8 @@ impl SpectrumAnalyzer {
             if db > self.band_peak_db[i] {
                 self.band_peak_db[i] = db;
             } else {
-                self.band_peak_db[i] = (self.band_peak_db[i] - 12.0 * dt).max(self.global_peak_db - dynamic_span);
+                self.band_peak_db[i] =
+                    (self.band_peak_db[i] - 12.0 * dt).max(self.global_peak_db - dynamic_span);
             }
 
             // Balanced target floor using both global and local band dynamics
@@ -448,8 +454,8 @@ impl SpectrumAnalyzer {
             };
             let rise = (amplitude - self.recent[i]).max(0.);
             self.recent[i] += (amplitude - self.recent[i]) * average_weight;
-            self.dynamics.bands[i] = (self.dynamics.bands[i] * fast_decay)
-                .max((amplitude * 0.68 + rise * 0.85).min(1.));
+            self.dynamics.bands[i] =
+                (self.dynamics.bands[i] * fast_decay).max((amplitude * 0.68 + rise * 0.85).min(1.));
             if i < 4 {
                 bass_rise = bass_rise.max(rise);
             }
@@ -562,7 +568,8 @@ impl SpectrumAnalyzer {
         } else {
             self.features.kick * (-dt / 0.092).exp()
         };
-        let snap = (self.dynamics.hit * peak_in(8..12)).max(self.features.snap * (-dt / 0.076).exp());
+        let snap =
+            (self.dynamics.hit * peak_in(8..12)).max(self.features.snap * (-dt / 0.076).exp());
         let sparkle =
             (self.dynamics.hit * peak_in(12..16)).max(self.features.sparkle * (-dt / 0.043).exp());
         let (bpm, beat_phase, beat_pulse, conf, bar_phase) =
@@ -628,7 +635,6 @@ impl SpectrumAnalyzer {
         self.peaks
     }
 }
-
 
 #[cfg(test)]
 mod classic_tests {

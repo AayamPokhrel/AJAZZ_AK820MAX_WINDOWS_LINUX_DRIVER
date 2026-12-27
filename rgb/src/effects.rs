@@ -1,8 +1,8 @@
 use crate::color::{Color, PaletteColor};
 use crate::layout::{KEYS, TOTAL_LEDS};
 use crate::typing::{TypingEngine, TypingMode};
-use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
+use std::sync::Mutex;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(u8)]
@@ -65,7 +65,10 @@ impl EffectMode {
     }
 
     pub fn supports_solid(self) -> bool {
-        !matches!(self, Self::Spectrum | Self::Windmill | Self::TopBottom | Self::Cross | Self::Off)
+        !matches!(
+            self,
+            Self::Spectrum | Self::Windmill | Self::TopBottom | Self::Cross | Self::Off
+        )
     }
 
     /// Wired and Thr KB.ini LedMask 0x22100 hides slots 14 and 18.
@@ -120,12 +123,24 @@ impl EffectMode {
             "off" | "none" | "lightsoff" => Some(Self::Off),
 
             // Interactive typing modes
-            "typingsplash" | "splash" | "randomgradient" | "gradientsplash" | "randomgradientsplash" => Some(Self::TypingSplash),
-            "typingroulette" | "roulette" | "chaos" | "chaosfx" | "chaosroulette" => Some(Self::TypingRoulette),
-            "typingshockwave" | "shockwave" | "shockwaveripple" | "neonshockwave" => Some(Self::TypingShockwave),
-            "typingheatmap" | "heatmap" | "thermal" | "fire" | "thermalheatmap" => Some(Self::TypingHeatmap),
+            "typingsplash"
+            | "splash"
+            | "randomgradient"
+            | "gradientsplash"
+            | "randomgradientsplash" => Some(Self::TypingSplash),
+            "typingroulette" | "roulette" | "chaos" | "chaosfx" | "chaosroulette" => {
+                Some(Self::TypingRoulette)
+            }
+            "typingshockwave" | "shockwave" | "shockwaveripple" | "neonshockwave" => {
+                Some(Self::TypingShockwave)
+            }
+            "typingheatmap" | "heatmap" | "thermal" | "fire" | "thermalheatmap" => {
+                Some(Self::TypingHeatmap)
+            }
             "typingmatrix" | "matrix" | "coderain" | "matrixcoderain" => Some(Self::TypingMatrix),
-            "typinglaser" | "laser" | "crossfire" | "crossfirelaser" | "lasers" => Some(Self::TypingLaser),
+            "typinglaser" | "laser" | "crossfire" | "crossfirelaser" | "lasers" => {
+                Some(Self::TypingLaser)
+            }
             "typingsparks" | "sparks" | "starlight" | "starlightsparks" => Some(Self::TypingSparks),
             "typingaurora" | "aurora" | "cosmicaurora" => Some(Self::TypingAurora),
             _ => None,
@@ -183,7 +198,9 @@ impl EffectSettings {
     /// The built-in animations select one of seven stored colors or rainbow.
     pub fn hardware_palette(&self) -> PaletteColor {
         if self.mode.supports_solid() {
-            self.custom_color.map(PaletteColor::closest).unwrap_or(self.palette_color)
+            self.custom_color
+                .map(PaletteColor::closest)
+                .unwrap_or(self.palette_color)
         } else {
             PaletteColor::Rainbow
         }
@@ -211,16 +228,20 @@ pub struct FrameRenderer;
 
 impl FrameRenderer {
     /// Render a single animation frame for a given effect and time in seconds.
-    pub fn render(mode: EffectMode, t: f32, color: Option<Color>, brightness: f32) -> [Color; TOTAL_LEDS] {
+    pub fn render(
+        mode: EffectMode,
+        t: f32,
+        color: Option<Color>,
+        brightness: f32,
+    ) -> [Color; TOTAL_LEDS] {
         let mut frame = [Color::BLACK; TOTAL_LEDS];
         let bri = brightness.clamp(0.0, 1.0);
 
         // Check if this is an interactive software typing mode
         if let Some(typing_mode) = mode.to_typing_mode() {
             let mut guard = PREVIEW_TYPING_ENGINE.lock().unwrap();
-            let entry = guard.get_or_insert_with(|| {
-                (typing_mode, TypingEngine::new(typing_mode), t)
-            });
+            let entry =
+                guard.get_or_insert_with(|| (typing_mode, TypingEngine::new(typing_mode), t));
 
             if entry.0 != typing_mode {
                 entry.0 = typing_mode;
@@ -236,7 +257,13 @@ impl FrameRenderer {
             if (t * 2.2).fract() < 0.04 && idle_step % 2 == 0 {
                 let idx = ((t * 7.0) as usize) % KEYS.len();
                 let key = &KEYS[idx];
-                entry.1.on_key_down(key.hw_idx, key.row, key.col, key.rect.center_x(), key.rect.center_y());
+                entry.1.on_key_down(
+                    key.hw_idx,
+                    key.row,
+                    key.col,
+                    key.rect.center_x(),
+                    key.rect.center_y(),
+                );
             }
 
             let rendered = entry.1.update(dt);

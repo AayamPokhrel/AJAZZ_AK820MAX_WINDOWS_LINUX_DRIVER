@@ -140,7 +140,10 @@ impl TypingEngine {
     }
 
     fn lcg_rand(&mut self) -> f32 {
-        self.rng_state = self.rng_state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        self.rng_state = self
+            .rng_state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         let val = (self.rng_state >> 32) as u32;
         val as f32 / 4294967296.0
     }
@@ -206,7 +209,13 @@ impl TypingEngine {
                 match fx_type {
                     0 => {
                         // Laser
-                        self.lasers.push(LaserBeam { x, y, color: neon_color, age: 0.0, lifetime: 0.6 });
+                        self.lasers.push(LaserBeam {
+                            x,
+                            y,
+                            color: neon_color,
+                            age: 0.0,
+                            lifetime: 0.6,
+                        });
                     }
                     1 => {
                         // Shockwave
@@ -295,7 +304,13 @@ impl TypingEngine {
 
             TypingMode::CrossfireLaser => {
                 let col = self.random_neon_color();
-                self.lasers.push(LaserBeam { x, y, color: col, age: 0.0, lifetime: 0.55 });
+                self.lasers.push(LaserBeam {
+                    x,
+                    y,
+                    color: col,
+                    age: 0.0,
+                    lifetime: 0.55,
+                });
             }
 
             TypingMode::StarlightSparks => {
@@ -431,7 +446,8 @@ impl TypingEngine {
                         let wave2 = (y_norm * 3.0 - self.aurora_phase * 0.7).cos() * 0.5 + 0.5;
                         let wave = (wave1 * 0.6 + wave2 * 0.4).powf(1.4);
 
-                        let hue = 0.5 + 0.3 * ((self.aurora_phase * 0.2 + x_norm * 0.4).sin() * 0.5 + 0.5);
+                        let hue = 0.5
+                            + 0.3 * ((self.aurora_phase * 0.2 + x_norm * 0.4).sin() * 0.5 + 0.5);
                         let bri = (0.2 + wave * 0.8 * (1.0 + self.aurora_surge)).clamp(0.0, 1.0);
                         frame[key.hw_idx] = Color::from_hsv(hue, 0.9, bri);
                     }
@@ -459,7 +475,8 @@ impl TypingEngine {
             rip.age += dt;
             rip.radius += rip.speed * dt;
         }
-        self.ripples.retain(|r| r.age < r.lifetime && r.radius < r.max_radius);
+        self.ripples
+            .retain(|r| r.age < r.lifetime && r.radius < r.max_radius);
 
         for rip in &self.ripples {
             let progress = rip.age / rip.lifetime;
@@ -521,9 +538,17 @@ impl TypingEngine {
                     let dy = (key.rect.center_y() - laser.y).abs();
 
                     // Horizontal laser beam
-                    let int_h = if dy < 20.0 { (1.0 - dy / 20.0) * 0.9 * fade } else { 0.0 };
+                    let int_h = if dy < 20.0 {
+                        (1.0 - dy / 20.0) * 0.9 * fade
+                    } else {
+                        0.0
+                    };
                     // Vertical laser beam
-                    let int_v = if dx < 20.0 { (1.0 - dx / 20.0) * 0.9 * fade } else { 0.0 };
+                    let int_v = if dx < 20.0 {
+                        (1.0 - dx / 20.0) * 0.9 * fade
+                    } else {
+                        0.0
+                    };
 
                     let total_int = (int_h + int_v).min(1.0);
                     if total_int > 0.01 {
@@ -573,7 +598,8 @@ impl TypingEngine {
             drop.age += dt;
             drop.y += drop.speed * dt;
         }
-        self.matrix_drops.retain(|d| d.age < d.lifetime && d.y < 300.0);
+        self.matrix_drops
+            .retain(|d| d.age < d.lifetime && d.y < 300.0);
 
         for drop in &self.matrix_drops {
             for key in KEYS {

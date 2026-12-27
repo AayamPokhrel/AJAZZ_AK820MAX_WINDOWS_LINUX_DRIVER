@@ -1,275 +1,323 @@
-use crate::{
-    audio_worker::AudioVisualizerWorker,
-    ipc::HardwareCoordinator,
-    theme::*,
-    views::{
-        device_status,
-        effects_studio::{effect_name, render_effects_studio, EffectsStudioState},
-        keyboard_canvas::{self, KeyboardCanvasState},
-        music_studio::{self, render_music_studio, MusicStudioState},
-        party::PartyView,
-    },
-};
-use ajazz_audio::capture::AudioSource;
-use ajazz_audio::visualizer::{ColorMode, ColorPalette, VisualizerStyle};
-use ajazz_rgb::color::Color;
-use ajazz_rgb::effects::{EffectSettings, FrameRenderer};
-use ajazz_rgb::layout::TOTAL_LEDS;
-use ajazz_rgb::storage::PersistentConfig;
-use egui::vec2;
-use std::str::FromStr;
-use std::time::Instant;
+//! Main AK820 Max Studio application wiring hardware IPC, audio worker, preferences, and Liquid Glass workspace.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum AppTab {
-    CustomCanvas,
-    Keys,
-    Effects,
-    Music,
-    Hardware,
+use std::time::{Duration, Instant};
+
+use ajazz_rgb::color::Color;
+use ajazz_rgb::effects::{EffectMode, FrameRenderer};
+use ajazz_rgb::layout::{find_key_by_name, KeyDef, TOTAL_LEDS};
+use winit::window::Window;
+
+use crate::audio_worker::{AudioVisualizerState, AudioVisualizerWorker};
+use crate::engine::backdrop::BackdropState;
+use crate::engine::input::LogicalKey;
+use crate::engine::math::{pos2, vec2, Align2, Rect};
+use crate::engine::motion::Id;
+use crate::engine::runner::{FrameCtx, GlassApp};
+use crate::engine::text::FontSpec;
+use crate::engine::widgets::UiPalette;
+use crate::icons;
+use crate::ipc::{ConnectionMode, HardwareCoordinator};
+use crate::preferences::Preferences;
+use crate::theme::{self, tr};
+use crate::views::board::Editor;
+use crate::views::device_status;
+use crate::views::effects_studio::{effect_name, render_effects_studio, EffectsState};
+use crate::views::keyboard_canvas::{self, KeyboardCanvasState};
+use crate::views::music_studio::{self, render_music_studio, MusicStudioState};
+use crate::views::party::PartyView;
+use crate::views::shell::{self, AppTab, Playback, WorkspacePanes};
+
+struct PausedPreview {
+    mode: EffectMode,
+    clock: f32,
+    frame: [Color; TOTAL_LEDS],
 }
 
 pub struct Ak820App {
-    pub current_tab: AppTab,
     pub coordinator: HardwareCoordinator,
     pub audio_worker: AudioVisualizerWorker,
-    pub canvas_state: KeyboardCanvasState,
-    pub effects_state: EffectsStudioState,
-    board: crate::views::board::Editor,
+    pub preferences: Preferences,
+    pub panes: WorkspacePanes,
+    pub current_tab: AppTab,
+    pub effects_state: EffectsState,
     pub music_state: MusicStudioState,
+    pub canvas_state: KeyboardCanvasState,
+    pub board: Editor,
     party: Option<PartyView>,
-    pub sleep_seconds: u16,
-    pub status_message: Option<(String, bool)>,
+    sleep_seconds: u16,
+    status_message: Option<(String, bool)>,
+    paused: Option<PausedPreview>,
     start_instant: Instant,
     last_status_poll: Instant,
-    paused_at: Option<(f32, f32)>,
-    reduce: bool,
-    preferences: crate::preferences::Preferences,
-    transition: Spring,
+    last_dt: f32,
+    last_tick: Instant,
+    tray_quit: bool,
+    start_minimized: bool,
 }
 
 impl Ak820App {
-    pub fn new(_cc: &eframe::CreationContext, initial_tab: Option<AppTab>) -> Self {
-        let mut coordinator = HardwareCoordinator::new();
-        coordinator.refresh();
-
-        let saved_cfg = PersistentConfig::load();
-        let current_tab = initial_tab.unwrap_or_else(|| match saved_cfg.active_category.as_str() {
-            "canvas" => AppTab::CustomCanvas,
-            "music" => AppTab::Music,
-            _ => AppTab::Effects,
-        });
-
-        let mut effects_state = EffectsStudioState::default();
-        effects_state.current_settings = EffectSettings::from(saved_cfg.lighting.clone());
-        if current_tab == AppTab::Effects
-            && saved_cfg.active_category == "effect"
-            && saved_cfg.lighting.mode.requires_daemon()
-        {
-            effects_state.apply(&coordinator, false);
-        }
-        effects_state.is_custom_color = saved_cfg.lighting.custom_color.is_some();
-        if let Some(c) = saved_cfg.lighting.custom_color {
-            effects_state.hex_input = c.to_hex();
-        }
-
-        let mut canvas_state = KeyboardCanvasState::default();
-        for (i, hex) in saved_cfg.canvas.colors.iter().enumerate() {
-            if i < TOTAL_LEDS {
-                if let Ok(c) = Color::from_str(hex) {
-                    canvas_state.custom_colors[i] = c;
-                }
-            }
-        }
-
-        let mut music_state = MusicStudioState::default();
-        music_state.style =
-            VisualizerStyle::from_name(&saved_cfg.music.style).unwrap_or(VisualizerStyle::Spectrum);
-        music_state.color_mode = ColorMode::from_name(&saved_cfg.music.color_mode)
-            .unwrap_or(ColorMode::Palette(ColorPalette::StockClassic));
-        music_state.sensitivity = saved_cfg.music.sensitivity;
-        music_state.noise_gate = saved_cfg.music.noise_gate;
-        music_state.decay_speed = saved_cfg.music.decay_speed;
-        music_state.peak_hold = saved_cfg.music.peak_hold;
-        music_state.fps = saved_cfg.music.target_fps;
-        music_state.morph_speed = saved_cfg.music.morph_speed;
-        music_state.audio_source = match saved_cfg.music.audio_source.as_str() {
-            "Microphone" => AudioSource::Microphone,
-            _ => AudioSource::SystemLoopback,
-        };
-
-        let sleep_seconds = saved_cfg.device.sleep_seconds();
-        let preferences = crate::preferences::Preferences::new();
-        reduce_motion(&_cc.egui_ctx, preferences.reduce);
-
+    pub fn new(initial_tab: Option<AppTab>, start_minimized: bool) -> Self {
+        let now = Instant::now();
         Self {
-            current_tab,
-            coordinator,
+            coordinator: HardwareCoordinator::new(),
             audio_worker: AudioVisualizerWorker::new(),
-            canvas_state,
-            effects_state,
-            board: Default::default(),
-            music_state,
+            preferences: Preferences::load(),
+            panes: WorkspacePanes::default(),
+            current_tab: initial_tab.unwrap_or(AppTab::Effects),
+            effects_state: EffectsState::default(),
+            music_state: MusicStudioState::default(),
+            canvas_state: KeyboardCanvasState::default(),
+            board: Editor::default(),
             party: None,
-            sleep_seconds,
+            sleep_seconds: 300,
             status_message: None,
-            start_instant: Instant::now(),
-            last_status_poll: Instant::now(),
-            paused_at: None,
-            reduce: preferences.reduce,
-            preferences,
-            transition: Spring::settled(1.),
+            paused: None,
+            start_instant: now,
+            last_status_poll: now,
+            last_dt: 1.0 / 60.0,
+            last_tick: now,
+            tray_quit: false,
+            start_minimized,
         }
     }
-    fn navigate(&mut self, next: AppTab) {
-        if next == self.current_tab {
+
+    fn enter_party(&mut self, time_secs: f64) {
+        self.party = Some(PartyView::enter(
+            time_secs,
+            self.audio_worker.visual_input(),
+            self.music_state.sensitivity,
+            self.music_state.noise_gate,
+        ));
+    }
+
+    fn inspector_content(
+        &mut self,
+        ui: &mut crate::engine::widgets::UiContext,
+        inner: Rect,
+        audio: &AudioVisualizerState,
+        window: &Window,
+        backdrop: BackdropState,
+    ) {
+        let tab = self.current_tab;
+        if tab == AppTab::Effects {
+            render_effects_studio(ui, inner, &mut self.effects_state, &mut self.coordinator);
             return;
         }
-        self.status_message = None;
-        let mirror = next == AppTab::CustomCanvas && self.canvas_state.live_mirror;
-        if next == AppTab::Effects || mirror {
-            if self.audio_worker.is_active() {
-                self.audio_worker.stop();
-                let _ = self.coordinator.stop_music();
-            }
-            if mirror {
-                self.coordinator
-                    .update_custom_live(&self.canvas_state.custom_colors, 5);
-            } else {
-                self.effects_state.apply(&self.coordinator, false);
-            }
-        }
-        self.current_tab = next;
-        self.transition = Spring::settled(0.);
-    }
 
-    fn toolbar(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::top("toolbar")
-            .frame(egui::Frame::none().fill(BACK).inner_margin(14.))
-            .show(ctx, |ui| {
-                let width = ui.available_width();
-                let compact = width < 820.;
-                let mut next = self.current_tab;
-                ui.horizontal_centered(|ui| {
-                    ui.set_max_height(40.);
-                    let nav_w = (width - 2. * if compact { 126. } else { 205. }).clamp(355., 530.);
-                    let side = (width - nav_w) / 2. - 8.;
-                    ui.allocate_ui_with_layout(
-                        vec2(side, 40.),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.set_min_width(side);
-                            ui.add_space(6.);
-                            if !compact {
-                                keyboard_icon(ui);
-                            }
-                            ui.label(egui::RichText::new("AK820 Max").font(semibold(if compact {
-                                15.
-                            } else {
-                                18.
-                            })));
-                        },
-                    );
-                    ui.allocate_ui_with_layout(
-                        vec2(nav_w, 40.),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            segment(
-                                ui,
-                                "navigation",
-                                &mut next,
-                                &[
-                                    (AppTab::Effects, "Lighting"),
-                                    (AppTab::Music, "Audio"),
-                                    (AppTab::CustomCanvas, "Paint"),
-                                    (AppTab::Keys, "Keys"),
-                                    (AppTab::Hardware, "Device"),
-                                ],
-                            );
-                        },
-                    );
-                    ui.allocate_ui_with_layout(
-                        vec2(side, 40.),
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            ui.set_min_width(side);
-                            ui.add_space(6.);
-                            if !compact {
-                                if let Some(level) = self
-                                    .coordinator
-                                    .status
-                                    .as_ref()
-                                    .and_then(|s| s.battery_percentage)
-                                {
-                                    battery(ui, level);
-                                }
-                            }
-                            caption(ui, device_status::connection(&self.coordinator));
-                        },
-                    );
-                });
-                self.navigate(next);
-            });
-    }
-
-    fn inspector(&mut self, ui: &mut egui::Ui) {
-        if !self.reduce {
-            ui.set_opacity(0.45 + 0.55 * self.transition.x);
-            ui.add_space(6. * (1. - self.transition.x));
-        }
-        ui.push_id(self.current_tab, |ui| match self.current_tab {
-            AppTab::Effects => {
-                render_effects_studio(ui, &mut self.effects_state, &mut self.coordinator)
-            }
+        let scroll_id = Id::new(("insp_scroll", tab));
+        let prev_h_id = Id::new(("insp_content_h", tab));
+        let est_h = ui
+            .motion
+            .smooth(prev_h_id, inner.height())
+            .max(inner.height());
+        let off = ui.begin_scroll_area(scroll_id, inner, est_h);
+        let origin = pos2(inner.min.x, inner.min.y - off);
+        let used = match tab {
             AppTab::Music => {
-                if render_music_studio(
+                let (h, enter) = render_music_studio(
                     ui,
+                    origin,
+                    inner.width() - 10.0,
                     &mut self.music_state,
                     &mut self.coordinator,
                     &mut self.audio_worker,
-                ) {
-                    self.party = Some(PartyView::enter(
-                        ui.ctx(),
-                        self.audio_worker.visual_input(),
-                        self.music_state.sensitivity,
-                        self.music_state.noise_gate,
-                    ));
+                    audio,
+                );
+                if enter {
+                    self.enter_party(ui.time_secs);
                 }
+                h
             }
             AppTab::CustomCanvas => keyboard_canvas::paint_controls(
                 ui,
+                origin,
+                inner.width() - 10.0,
                 &mut self.canvas_state,
                 &mut self.coordinator,
                 &mut self.status_message,
             ),
-            AppTab::Keys => self.board.controls(ui, &self.coordinator),
+            AppTab::Keys => {
+                self.board
+                    .controls(ui, origin, inner.width() - 10.0, &self.coordinator)
+            }
             AppTab::Hardware => {
-                device_status::controls(
+                let mut h = device_status::controls(
                     ui,
+                    origin,
+                    inner.width() - 10.0,
                     &mut self.coordinator,
                     &mut self.sleep_seconds,
-                    &mut self.reduce,
                     &mut self.status_message,
                 );
-                self.preferences.controls(ui, self.reduce);
+                h += self.preferences.controls(
+                    ui,
+                    pos2(origin.x, origin.y + h),
+                    inner.width() - 10.0,
+                    window,
+                    backdrop,
+                );
+                h
             }
-        });
+            AppTab::Effects => unreachable!(),
+        };
+        ui.motion.snap(prev_h_id, used + 12.0);
+        ui.end_scroll_area(scroll_id, inner);
     }
 
-    fn preview(&mut self, ui: &mut egui::Ui, stacked: bool) {
-        if self.current_tab == AppTab::Keys {
-            self.board.stage(ui, &mut self.canvas_state);
-            return;
+    fn render_workspace(&mut self, ctx: &mut FrameCtx<'_>, audio: &AudioVisualizerState) {
+        let ui = &mut *ctx.ui;
+        let vp = ctx.viewport;
+        let stacked = vp.x < 820.0;
+
+        let link_str = self
+            .coordinator
+            .device_info
+            .as_ref()
+            .map(|d| d.connection_mode.as_str())
+            .unwrap_or_else(|| {
+                if self.coordinator.mode != ConnectionMode::Disconnected {
+                    "Connected"
+                } else {
+                    "Disconnected"
+                }
+            });
+        let batt = self
+            .coordinator
+            .status
+            .as_ref()
+            .and_then(|s| s.battery_percentage);
+        let connected = self.coordinator.mode != ConnectionMode::Disconnected;
+
+        // 1) Floating Left Sidebar Sheet (or slim icon strip)
+        let (left_edge, sb_changed) =
+            self.panes
+                .sidebar(ui, vp, &mut self.current_tab, connected, link_str, batt);
+        if sb_changed {
+            self.board.stop_recording();
         }
+
+        // 2) Right Inspector Width reservation (rendered AFTER center stage so right edge glass refracts desk LED aura!)
+        let right_reserve = if stacked {
+            10.0
+        } else {
+            let w = ui.motion.smooth(
+                Id::new("shell_insp_w"),
+                if self.panes.inspector_open {
+                    296.0
+                } else {
+                    0.0
+                },
+            );
+            if w > 12.0 {
+                w + 20.0
+            } else {
+                10.0
+            }
+        };
+
+        let stage_x0 = left_edge;
+        let stage_x1 = (vp.x - right_reserve).max(stage_x0 + 240.0);
+        let stage_rect = Rect::from_min_max(pos2(stage_x0, 10.0), pos2(stage_x1, vp.y - 10.0));
+
+        // 3) Top Floating Toolbar Pills (`[Sidebar | Tab]` ... `[Sun/Moon | Inspector]`)
+        let top_bar = Rect::from_min_size(stage_rect.min, vec2(stage_rect.width(), 38.0));
+        self.panes
+            .toolbar(ui, top_bar, self.current_tab, stacked, ctx.dark);
+        if self.panes.take_theme_toggle() {
+            self.preferences
+                .toggle_appearance(ctx.backdrop.prefers_dark);
+        }
+
+        // 4) Center Workspace Scroll Area (gliding gently beneath top floating toolbar!)
+        let center_view =
+            Rect::from_min_max(pos2(stage_rect.min.x, top_bar.max.y + 8.0), stage_rect.max);
+        let margin_x = if stacked { 10.0 } else { 22.0 };
+        let inner_w = (center_view.width() - margin_x * 2.0).max(200.0);
+
+        let est_key = Id::new(("stage_h", self.current_tab, stacked));
+        let est_h = ui
+            .motion
+            .smooth(est_key, center_view.height())
+            .max(center_view.height());
+        let off = ui.begin_scroll_area(
+            Id::new(("stage_scroll", self.current_tab)),
+            center_view,
+            est_h,
+        );
+
+        let mut cy = center_view.min.y - off;
+        let sx = center_view.min.x + margin_x;
+
+        if !stacked || !self.panes.inspector_only {
+            if self.current_tab == AppTab::Keys {
+                cy += self
+                    .board
+                    .stage(ui, pos2(sx, cy), inner_w, &mut self.canvas_state);
+            } else {
+                cy += self.preview_stage(
+                    ui,
+                    pos2(sx, cy),
+                    inner_w,
+                    center_view.height(),
+                    stacked,
+                    audio,
+                );
+            }
+        }
+
+        if stacked && (self.panes.inspector_only || inner_w > 220.0) {
+            cy += 12.0;
+            let card_h = if self.current_tab == AppTab::Effects {
+                480.0
+            } else {
+                420.0
+            };
+            let card_r = Rect::from_min_size(pos2(sx, cy), vec2(inner_w, card_h));
+            ui.card(card_r, 18.0);
+            self.inspector_content(ui, card_r.shrink(14.0), audio, ctx.window, ctx.backdrop);
+            cy += card_h + 12.0;
+        }
+
+        ui.motion
+            .snap(est_key, cy - (center_view.min.y - off) + 16.0);
+        ui.end_scroll_area(Id::new(("stage_scroll", self.current_tab)), center_view);
+
+        // 5) Floating Right Inspector Sheet drawn OVER edge LED radiance & stage glow!
+        if let Some(insp_rect) = self.panes.inspector_sheet(ui, vp, stacked) {
+            self.inspector_content(
+                ui,
+                insp_rect.shrink2(vec2(14.0, 14.0)),
+                audio,
+                ctx.window,
+                ctx.backdrop,
+            );
+        }
+    }
+
+    fn preview_stage(
+        &mut self,
+        ui: &mut crate::engine::widgets::UiContext,
+        origin: crate::engine::math::Pos2,
+        width: f32,
+        avail_h: f32,
+        stacked: bool,
+        audio: &AudioVisualizerState,
+    ) -> f32 {
         let s = &self.effects_state.current_settings;
-        let audio = self.audio_worker.state();
         let paint = self.current_tab == AppTab::CustomCanvas;
         let music = self.current_tab == AppTab::Music;
         let device = self.current_tab == AppTab::Hardware;
+        let mode = s.mode;
+        if self.paused.as_ref().is_some_and(|p| p.mode != mode) {
+            self.paused = None;
+        }
+
         let (heading, description) = match self.current_tab {
             AppTab::Effects => (
                 effect_name(s.mode),
-                if s.mode.is_typing_reactive() {
+                if self.paused.is_some() {
+                    "Preview paused"
+                } else if s.mode.is_typing_reactive() {
                     "Press any key to preview"
                 } else {
                     "Lighting preview"
@@ -283,156 +331,199 @@ impl Ak820App {
                     "Start the visualizer to see the spectrum"
                 },
             ),
-            AppTab::CustomCanvas => ("Paint", "Click keys or drag to select a group"),
-            AppTab::Keys => unreachable!(),
+            AppTab::CustomCanvas => ("Key selection", "Click keys or drag to select a group"),
             AppTab::Hardware => ("AJAZZ AK820 Max", "75% mechanical keyboard"),
+            AppTab::Keys => unreachable!(),
         };
-        let limit = if device {
-            510.
-        } else if stacked && !paint {
-            (ui.ctx().screen_rect().height() * 0.88).max(425.)
-        } else {
-            1080.
-        };
-        let width = ui.available_width().min(limit);
-        let space = if stacked {
-            0.
-        } else {
-            (ui.available_height()
-                - width * 240. / 568.
-                - if music {
-                    226.
-                } else if device {
-                    304.
-                } else if paint {
-                    207.
-                } else {
-                    160.
-                })
-            .max(0.)
-                * 0.45
-        };
-        ui.add_space(space);
-        if !stacked {
-            ui.vertical_centered(|ui| {
-                ui.label(egui::RichText::new(tr(heading)).font(semibold(28.)));
-                ui.add_space(-6.);
-                caption(ui, description);
-            });
-            ui.add_space(28.);
+
+        let bottom_extra = if music {
+            160.0
+        } else if device {
+            150.0
         } else if paint {
-            caption(ui, description);
-        }
-        let (clock, stream_clock) = self.paused_at.unwrap_or_else(|| {
-            (
-                self.start_instant.elapsed().as_secs_f32(),
-                ajazz_rgb::factory::stream_clock(),
-            )
-        });
+            82.0
+        } else {
+            76.0
+        };
+        let max_kb_w =
+            width.min(((avail_h - bottom_extra - 90.0) * (568.0 / 240.0)).clamp(380.0, 960.0));
+        let kb_h = max_kb_w * (240.0 / 568.0);
+        let pad_top = if stacked {
+            4.0
+        } else {
+            ((avail_h - kb_h - bottom_extra - 70.0) * 0.36).max(6.0)
+        };
+        let mut y = origin.y + pad_top;
+        let kb_x0 = origin.x + ((width - max_kb_w) * 0.5).max(0.0);
+
+        ui.draw.text(
+            pos2(kb_x0, y + 16.0),
+            Align2::LEFT_CENTER,
+            tr(heading),
+            FontSpec::hero(19.0),
+            ui.palette.text_primary,
+        );
+        ui.draw.text(
+            pos2(kb_x0, y + 37.0),
+            Align2::LEFT_CENTER,
+            tr(description),
+            FontSpec::caption(12.5),
+            ui.palette.text_secondary,
+        );
+        y += 52.0 + if stacked { 10.0 } else { 18.0 };
+
+        let clock = self.start_instant.elapsed().as_secs_f32();
         let frame = if (music || device) && audio.is_active {
             audio.frame
         } else if music || device || paint {
             [Color::BLACK; TOTAL_LEDS]
+        } else if let Some(pause) = &self.paused {
+            pause.frame
         } else if s.mode.to_typing_mode().is_some() {
-            FrameRenderer::render(s.mode, clock, s.custom_color, s.brightness as f32 / 5.)
+            FrameRenderer::render(s.mode, clock, s.custom_color, s.brightness as f32 / 5.0)
         } else {
             self.effects_state.preview.frame(
                 s,
                 if s.mode.needs_factory_stream() {
-                    stream_clock
+                    ajazz_rgb::factory::stream_clock()
                 } else {
                     clock
                 },
             )
         };
-        ui.vertical_centered(|ui| {
-            ui.set_max_width(width);
-            keyboard_canvas::render_keyboard(ui, &mut self.canvas_state, &frame, paint);
-        });
-        ui.add_space(if stacked { 12. } else { 30. });
+
+        let kb_slot = Rect::from_min_size(pos2(kb_x0, y), vec2(max_kb_w, kb_h));
+        keyboard_canvas::render_keyboard(ui, &mut self.canvas_state, kb_slot, &frame, paint);
+        y += kb_h + if stacked { 10.0 } else { 20.0 };
+
         if paint {
-            keyboard_canvas::selection(ui, &mut self.canvas_state);
+            y += keyboard_canvas::selection(ui, pos2(kb_x0, y), max_kb_w, &mut self.canvas_state);
         } else if music {
-            if stacked && !audio.is_active {
-                return;
-            }
-            music_studio::spectrum(ui, &audio, &self.music_state);
+            y += music_studio::spectrum(ui, pos2(kb_x0, y), max_kb_w, audio, &self.music_state);
         } else if device {
-            ui.vertical_centered(|ui| {
-                ui.set_max_width(width);
-                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                    device_status::details(ui, &self.coordinator)
-                });
-            });
-        } else if !matches!(
-            s.mode,
-            ajazz_rgb::effects::EffectMode::Static | ajazz_rgb::effects::EffectMode::Off
-        ) {
-            ui.vertical_centered(|ui| {
-                if ui
-                    .button(if self.paused_at.is_some() {
-                        "Resume Preview"
+            y += device_status::details(ui, pos2(kb_x0, y), max_kb_w, &self.coordinator);
+        } else {
+            let can_pause = !matches!(s.mode, EffectMode::Off | EffectMode::Static);
+            match shell::playback(
+                ui,
+                pos2(kb_x0 + max_kb_w * 0.5, y + 18.0),
+                self.paused.is_some(),
+                can_pause,
+            ) {
+                Some(Playback::Previous) => self.effects_state.cycle(-1, &self.coordinator),
+                Some(Playback::Next) => self.effects_state.cycle(1, &self.coordinator),
+                Some(Playback::Toggle) => {
+                    if let Some(pause) = self.paused.take() {
+                        self.start_instant = Instant::now() - Duration::from_secs_f32(pause.clock);
                     } else {
-                        "Pause Preview"
-                    })
-                    .clicked()
-                {
-                    if self.paused_at.take().is_some() {
-                        self.start_instant =
-                            Instant::now() - std::time::Duration::from_secs_f32(clock);
-                    } else {
-                        self.paused_at = Some((clock, stream_clock));
+                        self.paused = Some(PausedPreview { mode, clock, frame });
                     }
                 }
-            });
+                None => {}
+            }
+            y += 40.0;
         }
+        y - origin.y
     }
 }
 
-fn keyboard_icon(ui: &mut egui::Ui) {
-    let (r, _) = ui.allocate_exact_size(vec2(26., 18.), egui::Sense::hover());
-    let p = ui.painter();
-    p.rect_stroke(r, 4., egui::Stroke::new(1.5_f32, TEXT));
-    for i in 0..5 {
-        for j in 0..2 {
-            p.circle_filled(
-                r.min + vec2(5. + i as f32 * 4., 5. + j as f32 * 4.),
-                1.,
-                TEXT,
-            );
+impl GlassApp for Ak820App {
+    fn title(&self) -> &str {
+        "Ajazz AK820 Max RGB Studio"
+    }
+
+    fn init(&mut self, window: &Window) {
+        self.preferences.init_tray(window);
+        if self.start_minimized {
+            let _ = self.preferences.handle_close(window);
         }
     }
-    p.rect_filled(
-        egui::Rect::from_center_size(r.center() + vec2(0., 4.), vec2(12., 1.6)),
-        1.,
-        TEXT,
-    );
-}
 
-fn battery(ui: &mut egui::Ui, level: u8) {
-    let (r, response) = ui.allocate_exact_size(vec2(23., 12.), egui::Sense::hover());
-    let p = ui.painter();
-    p.rect_stroke(r, 3., egui::Stroke::new(1.0_f32, MUTED));
-    p.rect_filled(
-        egui::Rect::from_center_size(r.right_center() + vec2(2., 0.), vec2(1.5, 5.)),
-        1.,
-        MUTED,
-    );
-    let mut fill = r.shrink(2.);
-    fill.set_width(fill.width() * level.min(100) as f32 / 100.);
-    p.rect_filled(fill, 1.5, TEXT);
-    response.on_hover_text(format!("Battery {level}%"));
-    caption(ui, format!("{level}%"));
-}
+    fn dark_mode(&self, system_dark: bool) -> bool {
+        self.preferences.resolve_dark(system_dark)
+    }
 
-impl eframe::App for Ak820App {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.preferences.handle_close(ctx, _frame);
+    fn solid_mode(&self, backdrop: BackdropState) -> bool {
+        self.preferences.effective_solid(backdrop)
+    }
+
+    fn reduce_motion(&self, backdrop: BackdropState) -> bool {
+        self.preferences
+            .effective_reduce_motion(backdrop.reduce_motion)
+    }
+
+    fn fullscreen(&self) -> bool {
+        self.party.is_some()
+    }
+
+    fn continuous_repaint(&self) -> bool {
+        self.party.is_some()
+            || self.audio_worker.is_active()
+            || (self.current_tab == AppTab::Effects
+                && self.paused.is_none()
+                && !matches!(
+                    self.effects_state.current_settings.mode,
+                    EffectMode::Off | EffectMode::Static
+                ))
+    }
+
+    fn palette(&self, dark: bool, solid: bool, reduce_motion: bool) -> UiPalette {
+        theme::build_palette(dark, solid, reduce_motion)
+    }
+
+    fn clear_color(&self, dark: bool, solid: bool, fullscreen: bool) -> [f32; 4] {
+        if fullscreen {
+            [0.012, 0.016, 0.04, 1.0]
+        } else if solid {
+            if dark {
+                [0.063, 0.071, 0.090, 1.0]
+            } else {
+                [0.925, 0.937, 0.957, 1.0]
+            }
+        } else {
+            // Let the host compositor supply the light behind the client.
+            // the real user desktop & underlying windows in real time (zero mocked gradient!)
+            [0.0, 0.0, 0.0, 0.0]
+        }
+    }
+
+    fn window_icon_rgba(&self) -> Option<(Vec<u8>, u32, u32)> {
+        icons::window_app_icon_rgba()
+    }
+
+    fn poll_tray_commands(&mut self, window: &Window) {
+        if self.preferences.poll_tray_quit(window) {
+            self.tray_quit = true;
+        }
+    }
+
+    fn should_exit(&self) -> bool {
+        self.tray_quit
+    }
+
+    fn on_close_requested(&mut self, window: &Window) -> bool {
+        if self.tray_quit {
+            return true;
+        }
+        self.preferences.handle_close(window)
+    }
+
+    fn update(&mut self, ctx: &mut FrameCtx<'_>) {
+        if self.tray_quit {
+            return;
+        }
+        let now = Instant::now();
+        self.last_dt = (now - self.last_tick).as_secs_f32().clamp(0.001, 0.05);
+        self.last_tick = now;
+
         self.coordinator.sync();
+        let audio = self.audio_worker.state();
+
         if let Some(party) = &mut self.party {
             if party.show(
-                ctx,
-                self.audio_worker.state(),
+                ctx.ui,
+                self.last_dt,
+                audio,
                 &self.coordinator,
                 &mut self.music_state.graphic,
                 self.music_state.sensitivity,
@@ -442,58 +533,34 @@ impl eframe::App for Ak820App {
             }
             return;
         }
+
         if !self.audio_worker.is_active() && self.last_status_poll.elapsed().as_secs() >= 5 {
-            self.last_status_poll = Instant::now();
+            self.last_status_poll = now;
             self.coordinator.refresh();
         }
-        if self.current_tab == AppTab::Effects && !ctx.wants_keyboard_input() {
-            ctx.input(|i| {
-                let mode = self.effects_state.current_settings.mode;
-                if mode.to_typing_mode().is_some() {
-                    for key in &i.keys_down {
-                        if i.key_pressed(*key) {
-                            if let Some(k) = ajazz_rgb::layout::find_key_by_name(
-                                &format!("{key:?}").to_lowercase(),
-                            ) {
-                                FrameRenderer::on_preview_key_press(
-                                    k.hw_idx,
-                                    k.row,
-                                    k.col,
-                                    k.rect.center_x(),
-                                    k.rect.center_y(),
-                                );
-                            }
-                        }
+
+        if self.current_tab == AppTab::Effects
+            && self.paused.is_none()
+            && ctx.ui.focused_id.is_none()
+        {
+            let mode = self.effects_state.current_settings.mode;
+            if mode.is_typing_reactive() {
+                for (name, pressed) in &ctx.ui.input.physical_events {
+                    if !*pressed {
+                        continue;
                     }
-                    return;
-                }
-                if !mode.is_typing_reactive() || self.paused_at.is_some() {
-                    return;
-                }
-                for event in &i.events {
-                    let egui::Event::Key {
-                        key,
-                        physical_key,
-                        pressed: true,
-                        repeat: false,
-                        ..
-                    } = event
-                    else {
+                    let Some(k) = preview_key(name) else {
                         continue;
                     };
-                    let key = physical_key.unwrap_or(*key);
-                    let name = match key {
-                        egui::Key::Escape => "esc",
-                        egui::Key::Delete => "del",
-                        egui::Key::PageUp => "pgup",
-                        egui::Key::PageDown => "pgdn",
-                        egui::Key::Backtick => "grave",
-                        egui::Key::OpenBracket => "lbracket",
-                        egui::Key::CloseBracket => "rbracket",
-                        egui::Key::Equals => "equal",
-                        _ => key.name(),
-                    };
-                    if let Some(k) = ajazz_rgb::layout::find_key_by_name(name) {
+                    if mode.to_typing_mode().is_some() {
+                        FrameRenderer::on_preview_key_press(
+                            k.hw_idx,
+                            k.row,
+                            k.col,
+                            k.rect.center_x(),
+                            k.rect.center_y(),
+                        );
+                    } else {
                         self.effects_state.preview.press(
                             mode,
                             k,
@@ -501,73 +568,70 @@ impl eframe::App for Ak820App {
                         );
                     }
                 }
-            });
+            }
         }
-        self.toolbar(ctx);
+
         if self.current_tab == AppTab::Keys {
             self.board.poll(&self.coordinator, &mut self.sleep_seconds);
-        } else {
-            self.board.stop_recording();
         }
-        if !self.reduce && self.transition.x < 0.999 {
-            self.transition
-                .step(1., ctx.input(|i| i.stable_dt.min(0.05)));
-            ctx.request_repaint();
-        } else {
-            self.transition = Spring::settled(1.);
+        self.effects_state.poll_apply();
+
+        self.render_workspace(ctx, &audio);
+
+        if self.current_tab == AppTab::Music
+            && self.party.is_none()
+            && ctx.ui.input.key_pressed(LogicalKey::F11)
+            && self.audio_worker.state().is_active
+        {
+            self.enter_party(ctx.time_secs);
         }
-        let narrow = ctx.screen_rect().width() < 870.;
-        if !narrow {
-            egui::SidePanel::right("settings")
-                .default_width(320.)
-                .width_range(304.0..=380.)
-                .frame(egui::Frame::none().fill(PANEL))
-                .show(ctx, |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt(self.current_tab)
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            egui::Frame::none()
-                                .inner_margin(24.)
-                                .show(ui, |ui| self.inspector(ui));
-                        });
-                });
+    }
+}
+
+pub fn preview_key(name: &str) -> Option<&'static KeyDef> {
+    find_key_by_name(name)
+}
+
+impl Ak820App {
+    /// Drive workspace rendering directly inside an offscreen test or benchmark harness.
+    pub fn update_headless(
+        &mut self,
+        ui: &mut crate::engine::widgets::UiContext,
+        window: &Window,
+        backdrop: BackdropState,
+        dark: bool,
+    ) {
+        let viewport = ui.viewport;
+        let time_secs = ui.time_secs;
+        let solid = ui.palette.solid;
+        let reduce_motion = ui.palette.reduce_motion;
+        let mut fctx = FrameCtx {
+            ui,
+            window,
+            backdrop,
+            scale: 1.0,
+            viewport,
+            time_secs,
+            dark,
+            solid,
+            reduce_motion,
+            fullscreen: false,
+        };
+        self.update(&mut fctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::preview_key;
+
+    #[test]
+    fn reactive_preview_resolves_number_row_navigation_and_punctuation() {
+        for name in [
+            "1", "0", "left", "esc", "pgdn", "lbracket", "equal", "slash", "space", "w",
+        ] {
+            assert_eq!(preview_key(name).unwrap().name, name);
         }
-        egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(BACK))
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt(("stage", self.current_tab))
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        egui::Frame::none()
-                            .inner_margin(if narrow { 14. } else { 32. })
-                            .show(ui, |ui| {
-                                if narrow && self.current_tab != AppTab::Keys {
-                                    egui::CollapsingHeader::new("Keyboard preview")
-                                        .default_open(true)
-                                        .show_unindented(ui, |ui| self.preview(ui, true));
-                                } else {
-                                    self.preview(ui, false);
-                                }
-                            });
-                        if narrow {
-                            egui::Frame::none()
-                                .fill(PANEL)
-                                .inner_margin(28.)
-                                .show(ui, |ui| {
-                                    ui.set_min_width(ui.available_width());
-                                    self.inspector(ui);
-                                });
-                        }
-                    });
-            });
-        let live = self.audio_worker.is_active()
-            || (self.current_tab == AppTab::Effects && self.paused_at.is_none());
-        ctx.request_repaint_after(std::time::Duration::from_millis(if live {
-            16
-        } else {
-            250
-        }));
+        assert!(preview_key("insert").is_none());
     }
 }

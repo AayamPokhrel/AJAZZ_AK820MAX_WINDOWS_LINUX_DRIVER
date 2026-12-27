@@ -1,5 +1,5 @@
 use crate::reaction::WAVEFORM_LEN;
-use crate::spectrum::{AUDIO_BANDS, ClassicMeters, SpectrumAnalyzer};
+use crate::spectrum::{ClassicMeters, SpectrumAnalyzer, AUDIO_BANDS};
 use ajazz_rgb::color::Color;
 use ajazz_rgb::layout::{KEYS, TOTAL_LEDS};
 use serde::{Deserialize, Serialize};
@@ -238,17 +238,15 @@ impl ColorMode {
             "randomperkeybeat" | "perkeybeat" | "randombeat" | "beat" | "random-beat" => {
                 Some(Self::RandomPerKeyBeat)
             }
-            "randomperkeycycle" | "perkeycycle" | "randomcycle" | "flowing" | "cycle" | "random-cycle" => {
-                Some(Self::RandomPerKeyCycle)
-            }
+            "randomperkeycycle" | "perkeycycle" | "randomcycle" | "flowing" | "cycle"
+            | "random-cycle" => Some(Self::RandomPerKeyCycle),
             "randomperkeystatic" | "perkeystatic" | "mosaic" | "static" | "random-static" => {
                 Some(Self::RandomPerKeyStatic)
             }
-            "randomzonegradient" | "zonegradient" | "randomzone" | "horizontalzone" | "horizontal" => {
-                Some(Self::RandomZoneGradient {
-                    direction: ZoneDirection::Horizontal,
-                })
-            }
+            "randomzonegradient" | "zonegradient" | "randomzone" | "horizontalzone"
+            | "horizontal" => Some(Self::RandomZoneGradient {
+                direction: ZoneDirection::Horizontal,
+            }),
             "verticalzone" | "vertical" => Some(Self::RandomZoneGradient {
                 direction: ZoneDirection::Vertical,
             }),
@@ -403,7 +401,10 @@ impl MusicRenderer {
     }
 
     fn next_rand(&mut self) -> f32 {
-        self.rng_state = self.rng_state.wrapping_mul(1664525).wrapping_add(1013904223);
+        self.rng_state = self
+            .rng_state
+            .wrapping_mul(1664525)
+            .wrapping_add(1013904223);
         (self.rng_state % 10000) as f32 / 10000.0
     }
 
@@ -417,10 +418,10 @@ impl MusicRenderer {
         }
 
         self.zone_stops = [
-            Color::new(255, 0, 128),  // Neon pink
-            Color::new(140, 0, 255),  // Electric purple
-            Color::new(0, 230, 255),  // Vivid cyan
-            Color::new(255, 170, 0),  // Gold amber
+            Color::new(255, 0, 128), // Neon pink
+            Color::new(140, 0, 255), // Electric purple
+            Color::new(0, 230, 255), // Vivid cyan
+            Color::new(255, 170, 0), // Gold amber
         ];
         self.zone_target_stops = self.zone_stops;
     }
@@ -743,7 +744,8 @@ impl MusicRenderer {
                     let peak_ratio = (peak * 5.0).round() / 5.0;
 
                     let (intensity, is_peak) = if stage_ratio <= height * 1.04 && height > 0.04 {
-                        let factor = (stage_ratio * 0.3 + 0.68 + primary_beat * 0.16).clamp(0.0, 1.0);
+                        let factor =
+                            (stage_ratio * 0.3 + 0.68 + primary_beat * 0.16).clamp(0.0, 1.0);
                         (factor, vocal > 0.35 && key.row <= 1 && center_x > 0.55)
                     } else if (stage_ratio - peak_ratio).abs() < 0.12 && peak > 0.08 {
                         (1.0, true)
@@ -791,7 +793,9 @@ impl MusicRenderer {
 
                     let (intensity, is_peak) = if dist <= radius {
                         let t_grad = 1.0 - (dist / radius).clamp(0.0, 1.0);
-                        let beat_wave = (t_grad * (0.45 + 0.55 * primary_beat) + guitar_ring + vocal_core).clamp(0.0, 1.0);
+                        let beat_wave =
+                            (t_grad * (0.45 + 0.55 * primary_beat) + guitar_ring + vocal_core)
+                                .clamp(0.0, 1.0);
                         let is_edge = (dist - radius).abs() < 0.12 && beat;
                         (beat_wave, is_edge || (vocal_core > 0.55 && vocal > 0.4))
                     } else if guitar_ring > 0.08 {
@@ -863,8 +867,9 @@ impl MusicRenderer {
                 // 1) Beat surges the entire blaze height & brightness cleanly.
                 // 2) Guitar sustains warm midrange rolling waves across columns.
                 // 3) Significant vocals crown the upper center ember peaks without clutter.
-                let quiet = (analyzer.energy * 3.5 + primary_beat * 2.5 + guitar * 2.0 + vocal * 2.0)
-                    .clamp(0.0, 1.0);
+                let quiet =
+                    (analyzer.energy * 3.5 + primary_beat * 2.5 + guitar * 2.0 + vocal * 2.0)
+                        .clamp(0.0, 1.0);
                 for key in KEYS {
                     if key.hw_idx >= TOTAL_LEDS {
                         continue;
@@ -874,12 +879,14 @@ impl MusicRenderer {
                     let norm_x = ((key.rect.center_x() - 42.0) / 508.0).clamp(0.0, 1.0);
                     let norm_y = (key.rect.center_y() - 40.0) / 180.0;
                     let center_bell = (-(norm_x - 0.5).powi(2) * 14.0).exp();
-                    let wave = (self.total_time * (5.0 + 3.5 * guitar) + key.col as f32 * 0.75).sin()
+                    let wave = (self.total_time * (5.0 + 3.5 * guitar) + key.col as f32 * 0.75)
+                        .sin()
                         * (0.06 + 0.12 * guitar);
                     let beat_surge = primary_beat * (0.48 + 0.25 * (1.0 - norm_y));
                     let guitar_body = guitar * 0.52 * (0.55 + 0.45 * level);
                     let vocal_crown = vocal * center_bell * (1.0 - norm_y * 0.65) * 0.65;
-                    let flame = ((0.30 * level + beat_surge + guitar_body + vocal_crown + wave - norm_y * 0.42)
+                    let flame = ((0.30 * level + beat_surge + guitar_body + vocal_crown + wave
+                        - norm_y * 0.42)
                         * quiet)
                         .clamp(0.0, 1.0);
 
@@ -909,8 +916,11 @@ impl MusicRenderer {
                 }
             }
 
-            VisualizerStyle::Snow | VisualizerStyle::Voice | VisualizerStyle::Stream
-            | VisualizerStyle::Pearls | VisualizerStyle::Mountains => {
+            VisualizerStyle::Snow
+            | VisualizerStyle::Voice
+            | VisualizerStyle::Stream
+            | VisualizerStyle::Pearls
+            | VisualizerStyle::Mountains => {
                 for key in KEYS {
                     let x = ((key.rect.center_x() - 42.) / 508.).clamp(0., 1.);
                     let y = key.row as f32 / 5.;
@@ -922,37 +932,58 @@ impl MusicRenderer {
                     let intensity = match self.config.style {
                         VisualizerStyle::Snow => {
                             let phase = (seed + t * (0.4 + y * 0.25 + guitar * 0.2)).fract();
-                            (1. - phase).powi(3) * (level * 1.4 + primary_beat * 1.2 + vocal * center_bell * 0.8)
+                            (1. - phase).powi(3)
+                                * (level * 1.4 + primary_beat * 1.2 + vocal * center_bell * 0.8)
                         }
                         VisualizerStyle::Voice => {
                             // Tier 3 Vocal-first center field (dark & calm unless vocal is significant,
                             // with restrained beat rim & guitar shimmer).
-                            let spread = vocal * 0.92 + guitar * 0.20 + primary_beat * 0.26 * (1.0 - center_bell);
+                            let spread = vocal * 0.92
+                                + guitar * 0.20
+                                + primary_beat * 0.26 * (1.0 - center_bell);
                             let reach = ((spread - (x - 0.5).abs() * 1.55) * 5.2).clamp(0., 1.);
-                            reach * (0.58 + 0.42 * (y * 6. + t * 5.).cos().abs()) + vocal * center_bell * 0.45
+                            reach * (0.58 + 0.42 * (y * 6. + t * 5.).cos().abs())
+                                + vocal * center_bell * 0.45
                         }
                         VisualizerStyle::Stream => {
                             let offset = (x * (self.bass_history.len() - 1) as f32) as usize;
-                            let index = (self.history_idx + self.bass_history.len() - 1 - offset) % self.bass_history.len();
-                            let energy = (self.bass_history[index] * 0.8 + guitar * 0.45 + level * 0.35).min(1.0);
+                            let index = (self.history_idx + self.bass_history.len() - 1 - offset)
+                                % self.bass_history.len();
+                            let energy =
+                                (self.bass_history[index] * 0.8 + guitar * 0.45 + level * 0.35)
+                                    .min(1.0);
                             let path = 0.5 + (t * 4. - x * 8.).sin() * energy * 0.45;
                             let river = (1. - (y - path).abs() * 3.).max(0.) * energy * 1.4;
-                            river + vocal * center_bell * (1.0 - (y - 0.5).abs() * 2.0).max(0.0) * 0.55
+                            river
+                                + vocal
+                                    * center_bell
+                                    * (1.0 - (y - 0.5).abs() * 2.0).max(0.0)
+                                    * 0.55
                         }
                         VisualizerStyle::Pearls => {
                             let bounce = (x * 9. + t * (4.2 + 2.5 * guitar)).sin().abs();
-                            let height = 1. - bounce * (peaks[band].max(level) * 0.7 + primary_beat * 0.4 + guitar * 0.3).min(1.0);
+                            let height = 1.
+                                - bounce
+                                    * (peaks[band].max(level) * 0.7
+                                        + primary_beat * 0.4
+                                        + guitar * 0.3)
+                                        .min(1.0);
                             let glow = (1. - (y - height).abs() * 4.).max(0.);
-                            glow * (level * 1.2 + primary_beat * 0.9 + guitar * 0.5 + vocal * center_bell * 0.6)
+                            glow * (level * 1.2
+                                + primary_beat * 0.9
+                                + guitar * 0.5
+                                + vocal * center_bell * 0.6)
                         }
                         _ => {
                             let center_band = map_band(((x - 0.5).abs() * 18.).round() as usize);
-                            let height = (levels[center_band] * 0.65 + guitar * 0.42) * (1. - (x - 0.5).abs())
+                            let height = (levels[center_band] * 0.65 + guitar * 0.42)
+                                * (1. - (x - 0.5).abs())
                                 + primary_beat * 0.38
                                 + vocal * center_bell * 0.45;
                             ((height - (1. - y) * 0.8) * 3.).max(0.)
                         }
-                    }.clamp(0., 1.);
+                    }
+                    .clamp(0., 1.);
                     let idx = key.hw_idx;
                     let active = intensity > 0.05;
                     if active && !self.per_key_was_active[idx] {
@@ -960,8 +991,15 @@ impl MusicRenderer {
                         self.per_key_beat_colors[idx] = vibrant_hsv(h);
                     }
                     self.per_key_was_active[idx] = active;
-                    frame[idx] = self.evaluate_key_color(idx, 1. - y, intensity, intensity > 0.94 && beat,
-                        key.rect.center_x(), key.rect.center_y(), band);
+                    frame[idx] = self.evaluate_key_color(
+                        idx,
+                        1. - y,
+                        intensity,
+                        intensity > 0.94 && beat,
+                        key.rect.center_x(),
+                        key.rect.center_y(),
+                        band,
+                    );
                 }
             }
             VisualizerStyle::Matrix => {
@@ -1053,8 +1091,7 @@ impl MusicRenderer {
             self.per_key_beat_colors[hw_idx] = vibrant_hsv(h);
         }
         self.per_key_was_active[hw_idx] = active;
-        frame[hw_idx] =
-            self.evaluate_key_color(hw_idx, stage_ratio, shaped, is_peak, cx, cy, band);
+        frame[hw_idx] = self.evaluate_key_color(hw_idx, stage_ratio, shaped, is_peak, cx, cy, band);
     }
 
     /// Acoustic Chladni standing-wave plate: Beat radial pulse -> Guitar harmonics -> Gated Vocal center ring.
@@ -1097,7 +1134,8 @@ impl MusicRenderer {
         let mix_a = self.cymatic_phase.cos() * (0.65 + 0.35 * guitar);
         let mix_b = self.cymatic_phase.sin() * (0.65 + 0.35 * beat);
         let sharpness = 2.6 + 2.4 * tonality + 1.8 * snap + 1.5 * vocal;
-        let silent_gate = (beat * 3.0 + guitar * 2.5 + vocal * 2.0 + snap * 1.8 + sparkle * 1.5).clamp(0.0, 1.0);
+        let silent_gate =
+            (beat * 3.0 + guitar * 2.5 + vocal * 2.0 + snap * 1.8 + sparkle * 1.5).clamp(0.0, 1.0);
 
         for key in KEYS {
             if key.hw_idx >= TOTAL_LEDS {
@@ -1117,16 +1155,18 @@ impl MusicRenderer {
             let nodal = (-(z.abs() * sharpness).powi(2)).exp();
             let antinode = (z.abs() * 0.85).clamp(0.0, 1.0) * (0.18 + 0.82 * guitar);
             let vocal_halo = vocal * (-((r - 0.38).powi(2)) * 16.0).exp() * 0.85;
-            let snap_ring =
-                snap * (-(r - (1.0 - snap) * 1.25).powi(2) * 24.0).exp() * 0.85;
+            let snap_ring = snap * (-(r - (1.0 - snap) * 1.25).powi(2) * 24.0).exp() * 0.85;
             let shimmer = sparkle
                 * (0.5 + 0.5 * (key.hw_idx as f32 * 2.1 + self.total_time * 18.0).sin())
                 * (1.0 - nodal * 0.4);
 
-            let intensity =
-                ((nodal * (0.36 + 0.72 * energy + 0.58 * beat) + antinode * 0.38 + vocal_halo + snap_ring + shimmer * 0.45)
-                    * silent_gate)
-                    .clamp(0.0, 1.0);
+            let intensity = ((nodal * (0.36 + 0.72 * energy + 0.58 * beat)
+                + antinode * 0.38
+                + vocal_halo
+                + snap_ring
+                + shimmer * 0.45)
+                * silent_gate)
+                .clamp(0.0, 1.0);
             let is_peak = (nodal > 0.85 && beat > 0.48)
                 || (vocal > 0.42 && vocal_halo > 0.48)
                 || (shimmer > 0.62 && sparkle > 0.60);
@@ -1152,8 +1192,7 @@ impl MusicRenderer {
         let idx = |x: usize, y: usize| y * TANK_W + x;
 
         if kick_rise {
-            let cx = if f.bar_phase < 0.5 { 10.0 } else { 19.0 }
-                + (self.next_rand() - 0.5) * 4.0;
+            let cx = if f.bar_phase < 0.5 { 10.0 } else { 19.0 } + (self.next_rand() - 0.5) * 4.0;
             let cy = 5.5 + (self.next_rand() - 0.5) * 2.5;
             let amp = 0.95 + 0.95 * f.beat.max(f.kick);
             for y in 1..TANK_H - 1 {
@@ -1241,12 +1280,12 @@ impl MusicRenderer {
             let h10 = self.tank_curr[idx(x0 + 1, y0)];
             let h01 = self.tank_curr[idx(x0, y0 + 1)];
             let h11 = self.tank_curr[idx(x0 + 1, y0 + 1)];
-            let h = (h00 * (1.0 - fx) + h10 * fx) * (1.0 - fy)
-                + (h01 * (1.0 - fx) + h11 * fx) * fy;
+            let h = (h00 * (1.0 - fx) + h10 * fx) * (1.0 - fy) + (h01 * (1.0 - fx) + h11 * fx) * fy;
 
             let crest = h.clamp(0.0, 1.0);
             let trough = (-h).clamp(0.0, 1.0);
-            let v_center = f.vocal * (-((nx - 0.5).powi(2) * 14.0 + (ny - 0.5).powi(2) * 10.0)).exp();
+            let v_center =
+                f.vocal * (-((nx - 0.5).powi(2) * 14.0 + (ny - 0.5).powi(2) * 10.0)).exp();
             let intensity = (crest * 1.15 + trough * 0.28 + v_center * 0.55).clamp(0.0, 1.0);
             let stage = (0.5 + h * 0.48).clamp(0.0, 1.0);
             let is_peak = h > 0.72 || (v_center > 0.55 && f.vocal > 0.4);
@@ -1278,7 +1317,9 @@ impl MusicRenderer {
         self.aurora_phase += dt * (0.32 + 2.4 * guitar + 1.4 * beat);
         self.aurora_surge = (self.aurora_surge * (-dt * 5.0).exp()).max(beat);
         let t = self.aurora_phase;
-        let silent_gate = (beat * 3.0 + guitar * 2.5 + vocal * 2.0 + f.snap * 1.5 + f.sparkle * 1.2).clamp(0.0, 1.0);
+        let silent_gate =
+            (beat * 3.0 + guitar * 2.5 + vocal * 2.0 + f.snap * 1.5 + f.sparkle * 1.2)
+                .clamp(0.0, 1.0);
         let curtain_y = 0.74 - f.centroid.clamp(0.0, 1.0) * 0.36;
         let ribbon_width = 0.16 + 0.24 * guitar + 0.18 * self.aurora_surge;
         let shred = (1.0 - f.tonality) * 3.5 + f.snap * 2.8;
@@ -1295,16 +1336,18 @@ impl MusicRenderer {
 
             let qx = nx * 3.4 + (ny * 2.8 - t * 0.9).sin() * 0.55;
             let qy = ny * 2.2 + (nx * 4.1 + t * 0.75).cos() * 0.42;
-            let warp = (qx * 2.1 + t * 0.8 + shred * (nx * 7.0 + t).sin() * 0.18).sin() * (0.14 + 0.10 * guitar)
+            let warp = (qx * 2.1 + t * 0.8 + shred * (nx * 7.0 + t).sin() * 0.18).sin()
+                * (0.14 + 0.10 * guitar)
                 + (qy * 3.0 - t * 1.15 + qx * 1.7).cos() * 0.10;
 
             let center = curtain_y + warp;
             let dy = (ny - center).abs();
             let ribbon = (-(dy / ribbon_width).powi(2)).exp();
             let rays = 0.55 + 0.45 * (nx * (10.0 + shred * 2.0) - t * 1.8 + warp * 5.0).sin();
-            let surge_wave =
-                self.aurora_surge * (1.0 - ((1.0 - ny) - (1.0 - self.aurora_surge)).abs() * 3.2).max(0.0);
-            let vocal_corona = vocal * (1.0 - ny).powf(1.5) * (-((nx - 0.5).powi(2)) * 6.0).exp() * 0.95;
+            let surge_wave = self.aurora_surge
+                * (1.0 - ((1.0 - ny) - (1.0 - self.aurora_surge)).abs() * 3.2).max(0.0);
+            let vocal_corona =
+                vocal * (1.0 - ny).powf(1.5) * (-((nx - 0.5).powi(2)) * 6.0).exp() * 0.95;
             let corona = f.sparkle
                 * (1.0 - ny).powi(2)
                 * (0.45 + 0.55 * (nx * 23.0 + self.total_time * 16.0).sin());
@@ -1337,7 +1380,8 @@ impl MusicRenderer {
         for p in &mut self.phosphor {
             *p *= decay;
         }
-        let silent_gate = (beat * 3.0 + f.guitar * 2.5 + f.vocal * 2.0 + f.rms * 2.0).clamp(0.0, 1.0);
+        let silent_gate =
+            (beat * 3.0 + f.guitar * 2.5 + f.vocal * 2.0 + f.rms * 2.0).clamp(0.0, 1.0);
         let amp = (0.14 + 0.36 * beat.max(f.guitar).max(f.rms)).clamp(0.1, 0.52);
         let beam_w = 0.13 + 0.14 * beat + 0.06 * f.snap;
 
@@ -1356,7 +1400,8 @@ impl MusicRenderer {
             let trace_y = (0.5 - (wave * amp + jitter)).clamp(0.04, 0.96);
             let dist = (ny - trace_y).abs();
             let trace = (-(dist / beam_w).powi(2)).exp() * silent_gate;
-            let vocal_halo = f.vocal * (-((ny - 0.5).powi(2) * 18.0 + (nx - 0.5).powi(2) * 10.0)).exp() * 0.65;
+            let vocal_halo =
+                f.vocal * (-((ny - 0.5).powi(2) * 18.0 + (nx - 0.5).powi(2) * 10.0)).exp() * 0.65;
             let trigger_tick = if (nx < 0.06 || nx > 0.94) && (ny - 0.5).abs() < 0.18 {
                 f.snap * 0.85
             } else {
@@ -1397,7 +1442,8 @@ impl MusicRenderer {
         if f.beat_confidence > 0.22 {
             let target = f.bar_phase * TAU;
             let diff = (target - self.sonar_angle + PI).rem_euclid(TAU) - PI;
-            self.sonar_angle = (self.sonar_angle + diff * (1.0 - (-dt * 12.0).exp())).rem_euclid(TAU);
+            self.sonar_angle =
+                (self.sonar_angle + diff * (1.0 - (-dt * 12.0).exp())).rem_euclid(TAU);
         } else {
             self.sonar_angle =
                 (self.sonar_angle + dt * (0.9 + 2.8 * drive + 2.6 * beat)).rem_euclid(TAU);
@@ -1414,7 +1460,9 @@ impl MusicRenderer {
             *b *= decay;
         }
 
-        let silent_gate = (beat * 3.0 + f.guitar * 2.5 + f.vocal * 2.0 + f.snap * 1.5 + f.sparkle * 1.2).clamp(0.0, 1.0);
+        let silent_gate =
+            (beat * 3.0 + f.guitar * 2.5 + f.vocal * 2.0 + f.snap * 1.5 + f.sparkle * 1.2)
+                .clamp(0.0, 1.0);
         let kick_rise = f.beat_hit || f.kick_hit || analyzer.beat_detected;
         let guitar_rise = f.guitar_hit;
         let snap_rise = f.snap_hit;
@@ -1459,9 +1507,14 @@ impl MusicRenderer {
                 self.sonar_blips[key.hw_idx] = self.sonar_blips[key.hw_idx].max(f.sparkle);
             }
 
-            let ring = (-(r - self.sonar_ring).powi(2) * 48.0).exp() * (1.0 - self.sonar_ring / 1.4).max(0.0);
+            let ring = (-(r - self.sonar_ring).powi(2) * 48.0).exp()
+                * (1.0 - self.sonar_ring / 1.4).max(0.0);
             let vocal_lock = f.vocal * (-(r * r) * 14.0).exp() * 0.75;
-            let intensity = ((sweep + head * 0.6 + self.sonar_blips[key.hw_idx] * 0.95 + ring * 0.95 + vocal_lock)
+            let intensity = ((sweep
+                + head * 0.6
+                + self.sonar_blips[key.hw_idx] * 0.95
+                + ring * 0.95
+                + vocal_lock)
                 * silent_gate)
                 .clamp(0.0, 1.0);
             let stage = (1.0 - (r / 1.1).min(1.0)).clamp(0.0, 1.0);
@@ -1552,8 +1605,15 @@ impl MusicRenderer {
         }
 
         // Tier 2 Guitar strums & chords spawn drifting harmonic orbs across the alpha cluster.
-        let active_orbs = self.synapses.iter().filter(|p| p.active && !p.is_spark).count();
-        if (f.guitar_hit || f.guitar > 0.24) && active_orbs < 5 && (f.guitar_hit || self.next_rand() < dt * (3.0 + 7.0 * f.guitar)) {
+        let active_orbs = self
+            .synapses
+            .iter()
+            .filter(|p| p.active && !p.is_spark)
+            .count();
+        if (f.guitar_hit || f.guitar > 0.24)
+            && active_orbs < 5
+            && (f.guitar_hit || self.next_rand() < dt * (3.0 + 7.0 * f.guitar))
+        {
             let x = 0.15 + self.next_rand() * 0.7;
             let y = 0.22 + self.next_rand() * 0.55;
             let ang = self.next_rand() * TAU;
@@ -1579,7 +1639,9 @@ impl MusicRenderer {
                     continue;
                 }
                 let (nx, ny) = Self::key_norm(key.rect.center_x(), key.rect.center_y());
-                let arc_y = y0 + (y1 - y0) * nx + (nx * PI).sin() * bend
+                let arc_y = y0
+                    + (y1 - y0) * nx
+                    + (nx * PI).sin() * bend
                     + (nx * 19.0 + self.total_time * 30.0).sin() * 0.06;
                 let d = (ny - arc_y).abs();
                 if d < 0.14 {
@@ -1600,11 +1662,14 @@ impl MusicRenderer {
                 }
                 let (nx, ny) = Self::key_norm(key.rect.center_x(), key.rect.center_y());
                 if ny < 0.52 {
-                    let halo = (-((nx - 0.5).powi(2) * 10.0 + (ny - 0.22).powi(2) * 18.0)).exp() * f.vocal;
+                    let halo =
+                        (-((nx - 0.5).powi(2) * 10.0 + (ny - 0.22).powi(2) * 18.0)).exp() * f.vocal;
                     if halo > 0.12 {
-                        self.synapse_glow[key.hw_idx] = self.synapse_glow[key.hw_idx].max(halo * 0.9);
+                        self.synapse_glow[key.hw_idx] =
+                            self.synapse_glow[key.hw_idx].max(halo * 0.9);
                         if halo > 0.55 {
-                            self.synapse_peaks[key.hw_idx] = self.synapse_peaks[key.hw_idx].max(f.vocal);
+                            self.synapse_peaks[key.hw_idx] =
+                                self.synapse_peaks[key.hw_idx].max(f.vocal);
                         }
                     }
                 }

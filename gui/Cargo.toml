@@ -13,9 +13,16 @@ path = "src/main.rs"
 ajazz-hid = { path = "../hid" }
 ajazz-rgb = { path = "../rgb" }
 ajazz-audio = { path = "../audio" }
-eframe = { version = "0.29.1", default-features = false, features = ["glow", "default_fonts"] }
-egui = "0.29.1"
+winit = "0.30"
+glutin = "0.32"
+glutin-winit = "0.5"
+glow = "0.14"
+raw-window-handle = "0.6"
+cosmic-text = "0.19"
+taffy = "0.17"
 image = { version = "0.25", default-features = false, features = ["png"] }
+arboard = "3"
+webbrowser = "1"
 tokio = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -25,14 +32,31 @@ clap = { workspace = true }
 parking_lot = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-eframe = { version = "0.29.1", default-features = false, features = ["wayland", "x11"] }
+wayland-client = { version = "0.31.15", features = ["system"] }
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
+wayland-protocols-plasma = { version = "0.3.12", features = ["client"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-raw-window-handle = "0.6"
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.54", features = [
+    "implement", "Foundation_Numerics", "Foundation_Collections", "Graphics_Effects", "System",
+    "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_OpenGL",
+    "UI_Composition_Desktop", "Win32_Foundation", "Win32_Graphics_Direct2D_Common",
+    "Win32_System_WinRT_Composition", "Win32_System_WinRT_Graphics_Direct2D",
+] }
+windows-core = "0.54"
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Registry",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Controls",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = { version = "0.1.34", default-features = false }

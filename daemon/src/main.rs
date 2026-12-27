@@ -1,11 +1,14 @@
-#![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
+#![cfg_attr(
+    all(not(debug_assertions), target_os = "windows"),
+    windows_subsystem = "windows"
+)]
 
 mod ipc;
 
 use ajazz_audio::capture::AudioSource;
 use ajazz_audio::reaction::ReactionAnalyzer;
 use ajazz_audio::visualizer::{ColorMode, ColorPalette, VisualizerConfig, VisualizerStyle};
-use ajazz_audio::{AudioCapture, FFT_SIZE, MusicRenderer, SpectrumAnalyzer};
+use ajazz_audio::{AudioCapture, MusicRenderer, SpectrumAnalyzer, FFT_SIZE};
 use ajazz_hid::{AjazzDevice, DeviceError, DeviceStatus, HardwareConnection, PowerState};
 use ajazz_rgb::color::{Color, PaletteColor};
 use ajazz_rgb::effects::{Direction, EffectMode, EffectSettings};
@@ -17,10 +20,10 @@ use ajazz_rgb::layout::{find_key_by_name, TOTAL_LEDS};
 use ajazz_rgb::storage::PersistentConfig;
 use ajazz_rgb::typing::{TypingEngine, TypingMode};
 use clap::Parser;
-#[cfg(unix)]
-use ipc::default_socket_path;
 #[cfg(windows)]
 use ipc::default_pipe_name;
+#[cfg(unix)]
+use ipc::default_socket_path;
 use ipc::{DaemonRequest, DaemonResponse};
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -36,10 +39,18 @@ use tracing::{error, info, warn};
 #[derive(Parser, Debug)]
 #[command(name = "ak820d", version = env!("CARGO_PKG_VERSION"), about = "Ajazz AK820 Max cross-platform background driver daemon")]
 struct Args {
-    #[arg(short, long, help = "Custom IPC socket path (Unix) or named pipe path (Windows)")]
+    #[arg(
+        short,
+        long,
+        help = "Custom IPC socket path (Unix) or named pipe path (Windows)"
+    )]
     socket: Option<PathBuf>,
 
-    #[arg(short, long, help = "Preferred connection mode: wired, 2.4g, bluetooth, auto")]
+    #[arg(
+        short,
+        long,
+        help = "Preferred connection mode: wired, 2.4g, bluetooth, auto"
+    )]
     mode: Option<String>,
 
     #[arg(short, long, help = "Enable verbose debug logging")]
@@ -73,7 +84,11 @@ fn find_keyboard_evdev_path() -> Option<PathBuf> {
     if let Ok(entries) = std::fs::read_dir("/dev/input/by-id") {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
-            if name.contains("event-kbd") && (name.contains("BY_Tech") || name.contains("Gaming_Keyboard") || name.contains("AK820")) {
+            if name.contains("event-kbd")
+                && (name.contains("BY_Tech")
+                    || name.contains("Gaming_Keyboard")
+                    || name.contains("AK820"))
+            {
                 return Some(entry.path());
             }
         }
@@ -92,7 +107,10 @@ fn find_keyboard_evdev_path() -> Option<PathBuf> {
                     let res = unsafe { libc::ioctl(fd, EVIOCGNAME_256, name_buf.as_mut_ptr()) };
                     if res > 0 {
                         let dev_name = String::from_utf8_lossy(&name_buf[..res as usize]);
-                        if dev_name.contains("Gaming Keyboard") || dev_name.contains("AK820") || dev_name.contains("BY Tech") {
+                        if dev_name.contains("Gaming Keyboard")
+                            || dev_name.contains("AK820")
+                            || dev_name.contains("BY Tech")
+                        {
                             return Some(path);
                         }
                     }
@@ -148,7 +166,8 @@ mod win_input {
                     let is_break = (kb.Flags & RI_KEY_BREAK as u16) != 0;
                     if !is_break {
                         let is_e0 = (kb.Flags & RI_KEY_E0 as u16) != 0;
-                        if let Some(key) = find_key_by_windows_scancode(kb.MakeCode, is_e0, kb.VKey) {
+                        if let Some(key) = find_key_by_windows_scancode(kb.MakeCode, is_e0, kb.VKey)
+                        {
                             ENGINE_TLS.with(|cell| {
                                 if let Some(ref eng) = *cell.borrow() {
                                     eng.lock().on_key_down(
@@ -238,7 +257,9 @@ mod win_input {
             dwFlags: RIDEV_INPUTSINK,
             hwndTarget: hwnd,
         };
-        if unsafe { RegisterRawInputDevices(&rid, 1, std::mem::size_of::<RAWINPUTDEVICE>() as u32) } == 0 {
+        if unsafe { RegisterRawInputDevices(&rid, 1, std::mem::size_of::<RAWINPUTDEVICE>() as u32) }
+            == 0
+        {
             let _ = ready.send(Err(std::io::Error::last_os_error()));
             unsafe {
                 DestroyWindow(hwnd);
@@ -312,7 +333,10 @@ impl FactoryStream {
                 break;
             }
         });
-        Ok(Self { settings: tx, worker })
+        Ok(Self {
+            settings: tx,
+            worker,
+        })
     }
 }
 
@@ -379,7 +403,9 @@ impl DaemonState {
             typing_active: Arc::new(AtomicBool::new(false)),
             typing_handle: None,
             typing_input_handle: None,
-            typing_engine: Arc::new(parking_lot::Mutex::new(TypingEngine::new(TypingMode::RandomGradientSplash))),
+            typing_engine: Arc::new(parking_lot::Mutex::new(TypingEngine::new(
+                TypingMode::RandomGradientSplash,
+            ))),
             typing_brightness: Arc::new(std::sync::atomic::AtomicU8::new(5)),
             typing_hwnd: Arc::new(AtomicIsize::new(0)),
             last_settings,
@@ -582,7 +608,9 @@ impl DaemonState {
                             };
                             if n as usize == event_size {
                                 let ev: LinuxInputEvent = unsafe {
-                                    std::ptr::read_unaligned(ev_buf.as_ptr() as *const LinuxInputEvent)
+                                    std::ptr::read_unaligned(
+                                        ev_buf.as_ptr() as *const LinuxInputEvent
+                                    )
                                 };
                                 if ev.type_ == 1 && (ev.value == 1 || ev.value == 2) {
                                     if let Some(key) = find_key_by_evdev_code(ev.code) {
@@ -618,7 +646,10 @@ impl DaemonState {
 
             while active_render.load(Ordering::SeqCst) {
                 let now = Instant::now();
-                let dt = now.duration_since(last_instant).as_secs_f32().clamp(0.001, 0.05);
+                let dt = now
+                    .duration_since(last_instant)
+                    .as_secs_f32()
+                    .clamp(0.001, 0.05);
                 last_instant = now;
 
                 let frame = {
@@ -665,7 +696,10 @@ impl DaemonState {
         };
 
         if let Err(e) = dev.enter_live_music_mode() {
-            warn!("Warning initializing live frame mode for custom canvas: {}", e);
+            warn!(
+                "Warning initializing live frame mode for custom canvas: {}",
+                e
+            );
         }
 
         self.custom_active.store(true, Ordering::SeqCst);
@@ -719,7 +753,8 @@ impl DaemonState {
                     }
                 }
             }
-            self.custom_brightness.store(self.persistent_config.canvas.brightness, Ordering::Relaxed);
+            self.custom_brightness
+                .store(self.persistent_config.canvas.brightness, Ordering::Relaxed);
             self.start_custom_stream();
         } else {
             // Use the last lighting effect until audio is explicitly started.
@@ -727,7 +762,6 @@ impl DaemonState {
                 warn!("Could not restore lighting: {e}");
             }
         }
-
     }
 }
 
@@ -752,7 +786,10 @@ async fn main() -> anyhow::Result<()> {
 
     info!("Starting Ajazz AK820 Max userspace driver daemon");
 
-    let pref_mode = args.mode.as_deref().and_then(HardwareConnection::from_str_case);
+    let pref_mode = args
+        .mode
+        .as_deref()
+        .and_then(HardwareConnection::from_str_case);
     let state = Arc::new(Mutex::new(DaemonState::new(pref_mode)));
 
     #[cfg(unix)]
@@ -782,7 +819,9 @@ async fn main() -> anyhow::Result<()> {
     #[cfg(windows)]
     let mut server = {
         use tokio::net::windows::named_pipe::ServerOptions;
-        let s = ServerOptions::new().first_pipe_instance(true).create(&pipe_name)?;
+        let s = ServerOptions::new()
+            .first_pipe_instance(true)
+            .create(&pipe_name)?;
         info!("Daemon listening on Windows Named Pipe: {}", pipe_name);
         s
     };
@@ -799,7 +838,10 @@ async fn main() -> anyhow::Result<()> {
                 );
                 st.apply_saved_state();
             }
-            Err(e) => warn!("Initial device connection failed: {}. Will retry on demand.", e),
+            Err(e) => warn!(
+                "Initial device connection failed: {}. Will retry on demand.",
+                e
+            ),
         }
     }
 
@@ -867,10 +909,7 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn handle_client<S>(
-    stream: S,
-    state: Arc<Mutex<DaemonState>>,
-) -> anyhow::Result<()>
+async fn handle_client<S>(stream: S, state: Arc<Mutex<DaemonState>>) -> anyhow::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -922,14 +961,19 @@ async fn process_request(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) ->
                     };
                 }
             }
-            DaemonResponse::Error { message: "No active music frame".into() }
+            DaemonResponse::Error {
+                message: "No active music frame".into(),
+            }
         }
 
         DaemonRequest::GetStatus => {
             if st.music_active.load(Ordering::SeqCst)
                 || st.custom_active.load(Ordering::SeqCst)
                 || st.typing_active.load(Ordering::SeqCst)
-                || st.factory_stream.as_ref().is_some_and(|stream| !stream.worker.is_finished())
+                || st
+                    .factory_stream
+                    .as_ref()
+                    .is_some_and(|stream| !stream.worker.is_finished())
             {
                 // Polling interrupts live RGB. No battery reading is available here.
                 let unavailable = DeviceStatus {
@@ -963,7 +1007,8 @@ async fn process_request(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) ->
 
         DaemonRequest::SetMode { mode, device } => {
             // The render thread owns the previous device handle.
-            let resume_effect = st.typing_active.load(Ordering::SeqCst) || st.factory_stream.is_some();
+            let resume_effect =
+                st.typing_active.load(Ordering::SeqCst) || st.factory_stream.is_some();
             st.stop_factory_stream();
             st.stop_typing();
             st.set_mode_preference(&mode, device);
@@ -1113,9 +1158,12 @@ async fn process_request(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) ->
         } => {
             let vis_style = VisualizerStyle::from_name(&style).unwrap_or(VisualizerStyle::Spectrum);
             let parsed_color_mode = if let Some(ref cm_str) = color_mode {
-                ColorMode::from_name(cm_str).unwrap_or(ColorMode::Palette(ColorPalette::StockClassic))
+                ColorMode::from_name(cm_str)
+                    .unwrap_or(ColorMode::Palette(ColorPalette::StockClassic))
             } else if let Some(ref p_str) = palette {
-                ColorMode::Palette(ColorPalette::from_name(p_str).unwrap_or(ColorPalette::StockClassic))
+                ColorMode::Palette(
+                    ColorPalette::from_name(p_str).unwrap_or(ColorPalette::StockClassic),
+                )
             } else if let Some(ref c_str) = color {
                 if let Ok(c) = Color::from_str(c_str) {
                     ColorMode::CustomGradient {
@@ -1173,7 +1221,11 @@ async fn process_request(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) ->
                     cfg.morph_speed = morph;
                 }
                 return DaemonResponse::Ok {
-                    message: format!("Instant hot-reload: style {:?}, mode {}", vis_style, parsed_color_mode.name()),
+                    message: format!(
+                        "Instant hot-reload: style {:?}, mode {}",
+                        vis_style,
+                        parsed_color_mode.name()
+                    ),
                 };
             }
 
@@ -1215,8 +1267,10 @@ async fn process_request(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) ->
             let trigger_clone = Arc::clone(&st.music_action_trigger);
 
             // Single-slot conflated frame buffer: audio thread overwrites latest, HID writer grabs freshest
-            let latest_frame: Arc<(parking_lot::Mutex<Option<[Color; TOTAL_LEDS]>>, parking_lot::Condvar)> =
-                Arc::new((parking_lot::Mutex::new(None), parking_lot::Condvar::new()));
+            let latest_frame: Arc<(
+                parking_lot::Mutex<Option<[Color; TOTAL_LEDS]>>,
+                parking_lot::Condvar,
+            )> = Arc::new((parking_lot::Mutex::new(None), parking_lot::Condvar::new()));
             let latest_frame_producer = Arc::clone(&latest_frame);
             let latest_frame_consumer = Arc::clone(&latest_frame);
 
@@ -1260,7 +1314,8 @@ async fn process_request(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) ->
                     init_cfg.sensitivity,
                     init_cfg.noise_gate,
                 );
-                let mut analyzer = SpectrumAnalyzer::new(capture.sample_rate(), init_cfg.sensitivity);
+                let mut analyzer =
+                    SpectrumAnalyzer::new(capture.sample_rate(), init_cfg.sensitivity);
                 analyzer.set_noise_gate(init_cfg.noise_gate);
                 analyzer.set_decay_speed(init_cfg.decay_speed);
                 analyzer.set_peak_hold(init_cfg.peak_hold);
@@ -1337,7 +1392,8 @@ async fn process_request(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) ->
                         cvar.notify_one();
                     }
 
-                    let frame_dur = Duration::from_micros((1_000_000 / target_fps as u64).max(11_111));
+                    let frame_dur =
+                        Duration::from_micros((1_000_000 / target_fps as u64).max(11_111));
                     let elapsed = start.elapsed();
                     if elapsed < frame_dur {
                         std::thread::sleep(frame_dur - elapsed);
@@ -1404,7 +1460,8 @@ async fn process_request(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) ->
 
                     st.persistent_config.active_category = "canvas".to_string();
                     st.persistent_config.canvas.is_active = true;
-                    let current_colors: Vec<String> = st.custom_matrix.read().iter().map(|c| c.to_hex()).collect();
+                    let current_colors: Vec<String> =
+                        st.custom_matrix.read().iter().map(|c| c.to_hex()).collect();
                     st.persistent_config.canvas.colors = current_colors;
                     let _ = st.persistent_config.save();
 
@@ -1476,7 +1533,9 @@ async fn process_request(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) ->
             use ajazz_hid::board::BoardRequest;
             let show = matches!(request, BoardRequest::ShowPaint);
             let applying = matches!(request, BoardRequest::Apply { .. });
-            if show { st.stop_all_streaming(); }
+            if show {
+                st.stop_all_streaming();
+            }
             match st.ensure_device().and_then(|dev| dev.board(request)) {
                 Ok(board) => {
                     if applying {
@@ -1487,34 +1546,34 @@ async fn process_request(req: DaemonRequest, state: &Arc<Mutex<DaemonState>>) ->
                     }
                     DaemonResponse::Board(board)
                 }
-                Err(e) => DaemonResponse::Error { message: e.to_string() },
-            }
-        }
-        DaemonRequest::GetConfig => {
-            DaemonResponse::Config(st.persistent_config.clone())
-        }
-
-        DaemonRequest::SetSleep { minutes } => {
-            match st.ensure_device() {
-                Ok(dev) => match dev.set_sleep_timeout(minutes) {
-                    Ok(_) => {
-                        st.persistent_config.device.sleep_minutes = minutes;
-                        st.persistent_config.device.sleep_extra_30s = false;
-                        let _ = st.persistent_config.save();
-                        DaemonResponse::Ok { message: format!("Set sleep timeout to {} min", minutes) }
-                    }
-                    Err(e) => {
-                        st.device = None;
-                        DaemonResponse::Error {
-                            message: format!("Failed to set sleep timeout: {}", e),
-                        }
-                    }
-                },
                 Err(e) => DaemonResponse::Error {
-                    message: format!("Device not connected: {}", e),
+                    message: e.to_string(),
                 },
             }
         }
+        DaemonRequest::GetConfig => DaemonResponse::Config(st.persistent_config.clone()),
+
+        DaemonRequest::SetSleep { minutes } => match st.ensure_device() {
+            Ok(dev) => match dev.set_sleep_timeout(minutes) {
+                Ok(_) => {
+                    st.persistent_config.device.sleep_minutes = minutes;
+                    st.persistent_config.device.sleep_extra_30s = false;
+                    let _ = st.persistent_config.save();
+                    DaemonResponse::Ok {
+                        message: format!("Set sleep timeout to {} min", minutes),
+                    }
+                }
+                Err(e) => {
+                    st.device = None;
+                    DaemonResponse::Error {
+                        message: format!("Failed to set sleep timeout: {}", e),
+                    }
+                }
+            },
+            Err(e) => DaemonResponse::Error {
+                message: format!("Device not connected: {}", e),
+            },
+        },
 
         DaemonRequest::Shutdown => {
             st.stop_all_streaming();
@@ -1578,7 +1637,10 @@ async fn music_preview_exposes_only_the_active_stream() {
         levels: [0.25; ajazz_audio::AUDIO_BANDS],
         bass: 0.75,
         beat: true,
-        dynamics: ajazz_audio::spectrum::Dynamics { bands: [0.5; ajazz_audio::AUDIO_BANDS], hit: 0.9 },
+        dynamics: ajazz_audio::spectrum::Dynamics {
+            bands: [0.5; ajazz_audio::AUDIO_BANDS],
+            hit: 0.9,
+        },
     });
     let active = Arc::clone(&st.music_active);
     let state = Arc::new(Mutex::new(st));
@@ -1586,7 +1648,10 @@ async fn music_preview_exposes_only_the_active_stream() {
     let response = process_request(DaemonRequest::GetMusicFrame, &state).await;
     let json = serde_json::to_value(response).unwrap();
     assert_eq!(json["status"], "MusicFrame");
-    assert_eq!(json["data"]["colors"], serde_json::json!(vec![Color::MAGENTA; TOTAL_LEDS]));
+    assert_eq!(
+        json["data"]["colors"],
+        serde_json::json!(vec![Color::MAGENTA; TOTAL_LEDS])
+    );
     assert_eq!(json["data"]["levels"][0], 0.25);
     assert_eq!(json["data"]["bass"], 0.75);
     assert_eq!(json["data"]["beat"], true);

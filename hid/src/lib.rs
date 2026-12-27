@@ -8,7 +8,9 @@ pub mod transport;
 mod win_hid;
 
 pub use device::AjazzDevice;
-pub use discovery::{enumerate_devices, find_device, DiscoveredDevice, HardwareConnection, ProtocolVariant};
+pub use discovery::{
+    enumerate_devices, find_device, DiscoveredDevice, HardwareConnection, ProtocolVariant,
+};
 pub use error::DeviceError;
 pub use protocol::{DeviceStatus, PowerState};
 #[cfg(not(target_os = "windows"))]

@@ -1,11 +1,14 @@
-use super::{level_at, paint_ball_with, paint_lights, rgb, sample, Graphic, Palette};
-use ajazz_audio::{reaction::Reaction, AUDIO_BANDS};
+use ajazz_audio::reaction::Reaction;
+use ajazz_audio::AUDIO_BANDS;
+
+use crate::engine::math::{vec2, Color32, Mesh, Pos2, Rect, Vec2};
+use crate::engine::paint::DrawList;
 use ajazz_rgb::color::Color;
-use egui::{vec2, Color32, Mesh, Painter, Pos2, Rect, Vec2};
 use std::f32::consts::{PI, TAU};
 
-/// Display-rate motion combined with the palette from the keyboard renderer.
-pub(super) struct Scene<'a> {
+use super::{level_at, sample, Graphic, Palette};
+
+pub struct Scene<'a> {
     pub rect: Rect,
     pub colors: &'a Palette,
     pub classic_colors: &'a Palette,
@@ -28,110 +31,64 @@ pub(super) struct Scene<'a> {
 }
 
 impl Scene<'_> {
-    #[inline]
     fn beat_drive(&self) -> f32 {
-        self.beat.max(self.kick)
+        (self.beat * 0.72 + self.kick * 0.48).min(1.0)
     }
 
-    /// Map Tier 3 Significant Vocal aura onto the active Chaos center.
-    fn vocal_crown(&self, mesh: &mut Mesh, center: Pos2, radius: f32) {
-        if self.vocal <= 0.01 {
-            return;
-        }
-        let v = self.vocal;
-        let c = self
-            .color(0.5 + 0.14 * self.vocal_phase.sin())
-            .lerp(Color::WHITE, 0.55);
-        glow(
-            mesh,
-            center,
-            Vec2::splat(radius * (1.2 + 0.45 * v)),
-            c,
-            0.42 * v,
-        );
-        for i in 0..48 {
-            let a0 = i as f32 / 48.0 * TAU + self.vocal_phase * 0.35;
-            let a1 = (i + 1) as f32 / 48.0 * TAU + self.vocal_phase * 0.35;
-            let wave0 = 1.0 + 0.07 * (a0 * 3.0 + self.vocal_phase * 2.0).sin() * v;
-            let wave1 = 1.0 + 0.07 * (a1 * 3.0 + self.vocal_phase * 2.0).sin() * v;
-            let p0 = center + Vec2::angled(a0) * (radius * wave0);
-            let p1 = center + Vec2::angled(a1) * (radius * wave1);
-            stroke(
-                mesh,
-                p0,
-                p1,
-                self.size() * (0.002 + 0.006 * v),
-                light(c, 0.75 * v),
-                light(c, 0.75 * v),
-            );
-        }
-    }
-
-    pub fn paint(&self, p: &Painter, graphic: Graphic) {
-        let render = match graphic {
+    pub fn paint(&self, draw: &mut DrawList, graphic: Graphic) {
+        let mut mesh = Mesh::new_premultiplied();
+        mesh.add_colored_rect(self.rect, Color32::from_rgb(3, 4, 10));
+        match graphic {
             Graphic::Chaos => {
                 paint_lights(
-                    p,
+                    &mut mesh,
                     self.rect,
                     self.colors,
                     self.phase,
                     self.energy,
                     self.beat_drive(),
                 );
-                paint_ball_with(
-                    p,
+                self.vocal_halos(&mut mesh);
+                self.orbits(&mut mesh);
+                super::paint_ball_mesh(
+                    &mut mesh,
                     self.rect,
                     self.colors,
                     &self.layers.bands,
                     self.beat_drive(),
                     0.126,
-                    0.081,
+                    0.088,
+                    1.0,
                 );
-                let mut mesh = Mesh::default();
-                self.orbits(&mut mesh);
-                self.vocal_crown(
-                    &mut mesh,
-                    self.rect.center(),
-                    self.size() * (0.145 + 0.06 * self.vocal + 0.04 * self.beat_drive()),
-                );
-                p.add(mesh);
-                return;
             }
             Graphic::Chaos2 => {
-                // Exact first version of Chaos (commit 4a3e745): larger sphere (0.163 + 0.044*kick),
-                // smooth energy phase, classic beat pulse, raw keyboard zone palette, & spectrum meters.
                 paint_lights(
-                    p,
+                    &mut mesh,
                     self.rect,
                     self.classic_colors,
                     self.classic_phase,
                     self.classic_energy,
                     self.classic_kick,
                 );
-                paint_ball_with(
-                    p,
+                super::paint_ball_mesh(
+                    &mut mesh,
                     self.rect,
                     self.classic_colors,
                     &self.classic_levels,
                     self.classic_kick,
-                    0.163,
-                    0.044,
+                    0.126,
+                    0.081,
+                    1.0,
                 );
-                return;
             }
-            Graphic::Silk => Self::silk,
-            Graphic::Horizon => Self::horizon,
-            Graphic::Warp => Self::warp,
-        };
-        let mut mesh = Mesh::default();
-        mesh.add_colored_rect(self.rect, Color32::from_rgb(3, 4, 10));
-        render(self, &mut mesh);
-        p.add(mesh);
+            Graphic::Silk => self.silk(&mut mesh),
+            Graphic::Horizon => self.horizon(&mut mesh),
+            Graphic::Warp => self.warp(&mut mesh),
+        }
+        draw.add_mesh(mesh);
     }
 
     fn color(&self, t: f32) -> Color {
-        // Sweep the actual keyboard hues through the scene. Reflect at the
-        // outer zones to avoid a hard seam when the left and right keys differ.
         let shift =
             (self.mid_phase * 0.78 + t * 3.).sin() * (0.09 * self.energy + 0.15 * self.layers.snap);
         let u = 1. - (1. - (t + shift).rem_euclid(2.)).abs();
@@ -143,8 +100,6 @@ impl Scene<'_> {
     }
 
     fn classic_color(&self, t: f32) -> Color {
-        // Sweep the actual keyboard hues through the scene. Reflect at the
-        // outer zones to avoid a hard seam when the left and right keys differ.
         let shift = (self.classic_phase * 0.78 + t * 3.).sin()
             * (0.09 * self.classic_energy + 0.15 * self.classic_hit);
         let u = 1. - (1. - (t + shift).rem_euclid(2.)).abs();
@@ -183,6 +138,35 @@ impl Scene<'_> {
         self.rect.size().min_elem()
     }
 
+    // Tier 3 Vocal harmonic arcs responding when vocal presence is strong
+    fn vocal_halos(&self, mesh: &mut Mesh) {
+        if self.vocal <= 0.04 {
+            return;
+        }
+        let size = self.size();
+        let center = self.rect.center();
+        let v = self.vocal.clamp(0.0, 1.0);
+        for arc in 0..2 {
+            let base_ang = self.vocal_phase * if arc == 0 { 0.8 } else { -0.7 } + arc as f32 * PI;
+            let rad = size * (0.26 + 0.08 * v + arc as f32 * 0.05);
+            let mut prev = center;
+            for step in 0..=36 {
+                let t = step as f32 / 36.0;
+                let a = base_ang + (t - 0.5) * 1.45;
+                let mod_r = rad + (t * TAU * 2.0 + self.vocal_phase).sin() * size * 0.015 * v;
+                let p = center + Vec2::angled(a) * mod_r;
+                if step > 0 {
+                    let c = self
+                        .color(t * 0.8 + arc as f32 * 0.2)
+                        .lerp(Color::WHITE, 0.3);
+                    let col = light(c, v * (1.0 - (2.0 * t - 1.0).abs()) * 1.25);
+                    stroke(mesh, prev, p, size * (0.002 + 0.005 * v), col, col);
+                }
+                prev = p;
+            }
+        }
+    }
+
     // Tier 1 Beat ring, Tier 2 Guitar dual ribbons, Snap rim, Sparkle rays.
     fn orbits(&self, mesh: &mut Mesh) {
         let size = self.size();
@@ -202,7 +186,10 @@ impl Scene<'_> {
                 let r = ring * (0.38 + 0.1 * sign + guitar * (0.24 + displacement));
                 let point = center + Vec2::angled(angle) * (size * r);
                 let c = self.color(t);
-                let next = light(c, (0.14 + 0.95 * guitar) * (0.32 + self.band(0.25 + t * 0.3)));
+                let next = light(
+                    c,
+                    (0.14 + 0.95 * guitar) * (0.32 + self.band(0.25 + t * 0.3)),
+                );
                 if i > 0 {
                     stroke(
                         mesh,
@@ -294,8 +281,6 @@ impl Scene<'_> {
         }
     }
 
-    // A family of slightly different travelling waves forms each folded sheet.
-    // The local frequency envelope displaces both edges and the internal threads.
     fn silk(&self, mesh: &mut Mesh) {
         const STEPS: usize = 192;
         const THREADS: usize = 20;
@@ -320,13 +305,11 @@ impl Scene<'_> {
             let mut last_ink = Color32::TRANSPARENT;
             for i in 0..=STEPS {
                 let u = i as f32 / STEPS as f32;
-                // Average neighboring bins so narrow peaks bend the fabric smoothly.
                 let level = (self.classic_band(u - 0.035)
                     + 2. * self.classic_band(u)
                     + self.classic_band(u + 0.035))
                     * 0.25;
                 let edge = (PI * u).sin().max(0.).sqrt();
-                // Each hit pushes two bright folds out from the middle.
                 let wave = ((2. * u - 1.).abs() - (1. - self.classic_hit.sqrt()) * 1.28) * 7.;
                 let crest = self.classic_hit.sqrt() * (-wave * wave).exp();
                 let amplitude = 0.035 + edge * (0.03 + 0.135 * level + 0.134 * self.classic_kick);
@@ -346,8 +329,6 @@ impl Scene<'_> {
                         + 0.035 * (v - 0.5);
                     *point = self.at(u, 0.5) + vec2(0., size * 0.5 * (2. * y).tanh());
                 }
-                // Thread density increases at the folds. Blend light there instead
-                // of sorting translucent surfaces or drawing opaque intersections.
                 let ink = light(c, strength * 0.22);
                 if i > 0 {
                     for j in 0..THREADS {
@@ -361,7 +342,6 @@ impl Scene<'_> {
                     }
                     let hot = light(c.lerp(Color::WHITE, 0.48), strength);
                     let halo = light(c, strength * 0.24);
-                    // Align the glow vertically so adjacent pieces share their ends.
                     for side in [-1., 1.] {
                         let edge = vec2(0., side * size * 0.035);
                         quad(
@@ -412,7 +392,6 @@ impl Scene<'_> {
             0.43 + 0.72 * self.classic_kick,
         );
         self.dust(mesh, skyline);
-        // Rising spectrum beams behind the peaks.
         for i in 0..64 {
             let u = (i as f32 + 0.5) / 64.;
             let power = self.classic_band(u);
@@ -438,7 +417,6 @@ impl Scene<'_> {
             );
         }
 
-        // The top of the sun is continuous. The gaps get wider near the horizon.
         let point = |v: f32| {
             let angle = PI * v;
             let y = -angle.cos();
@@ -463,8 +441,6 @@ impl Scene<'_> {
             quad(mesh, l, r, r2, l2, [c, c, c2, c2]);
         }
 
-        // Three overlapping ridgelines. Frequency bands lift the peaks while
-        // the middle stays low enough to see the sun and the vanishing point.
         for layer in 0..3 {
             let k = layer as f32;
             let mut prev = self.at(0., skyline);
@@ -514,8 +490,6 @@ impl Scene<'_> {
             }
         }
 
-        // Project equally spaced lines on the ground plane. Advance the grid
-        // in world space so the front rows sweep past faster than distant ones.
         let dark = Color32::from_rgb(4, 3, 12);
         let haze = rgb(self.classic_color(0.75), 0.16);
         quad(
@@ -545,8 +519,6 @@ impl Scene<'_> {
                 light(c, 0.8),
             );
         }
-        // One sweep across the road. Drawing a halo for each perspective
-        // line would add them all together and wash out the horizon.
         let sweep = (1. - self.classic_hit.sqrt()) * 1.4;
         let y = skyline + (1. - skyline) * sweep;
         for i in 0..24 {
@@ -579,7 +551,6 @@ impl Scene<'_> {
                 light(c, value),
             );
         }
-        // Broken, shimmering reflections on the road.
         for i in 0..130 {
             let d = (noise(i, 17) + t * 0.055).fract();
             let y = skyline + d * d * 0.38;
@@ -606,8 +577,6 @@ impl Scene<'_> {
             0.5 + 0.09 * (t * 0.42).cos(),
         );
         let high = self.classic_treble();
-        // Each lane has its own depth. Perspective gives the field a long,
-        // dense core and turns nearby pinpoints into streaks on the beat.
         for i in 0..12 {
             let u = i as f32 / 12.;
             let dir = Vec2::angled(u * TAU + 0.14 * t);
@@ -690,6 +659,50 @@ impl Scene<'_> {
     }
 }
 
+fn paint_lights(mesh: &mut Mesh, rect: Rect, colors: &Palette, phase: f32, energy: f32, kick: f32) {
+    const W: u32 = 64;
+    const H: u32 = 36;
+    let base = mesh.vertices.len() as u32;
+    let size = rect.size().min_elem().max(1.0);
+    for y in 0..=H {
+        let v = y as f32 / H as f32;
+        let wave = (phase + v * 4.0).sin();
+        for x in 0..=W {
+            let u = x as f32 / W as f32;
+            let pos = rect.lerp_inside(vec2(u, v));
+            let r = pos.distance(rect.center()) / size;
+            let fold = (u * 7.0 + v * 3.0 - phase * 1.3).sin();
+            let hue = u + 0.09 * wave + 0.06 * fold + 0.035 * kick * (r * 14.0 - phase).sin();
+            let light_lvl = 0.36 + 0.76 * energy + 0.4 * kick;
+            let shade = (r * 2.9 - 0.5).clamp(0.12, 1.0);
+            let gain = light_lvl * shade * (0.82 + 0.26 * fold + 0.18 * wave);
+            mesh.colored_vertex(pos, rgb(sample(colors, hue), gain));
+            if x > 0 && y > 0 {
+                let i = base + y * (W + 1) + x;
+                mesh.add_triangle(i - W - 2, i - W - 1, i);
+                mesh.add_triangle(i - W - 2, i, i - 1);
+            }
+        }
+    }
+
+    for i in 0..180 {
+        let angle = i as f32 * 2.399963;
+        let travel = (i as f32 * 0.347 + phase * 0.11).fract();
+        let pos = rect.center() + Vec2::angled(angle) * (size * (0.21 + travel));
+        let alpha = (TAU * 0.5 * travel).sin() * (44.0 + 135.0 * energy);
+        let r = 0.35 + (i % 5) as f32 * 0.26 + kick * 0.5;
+        mesh.add_colored_rect(
+            Rect::from_center_size(pos, vec2(r * 2.0, r * 2.0)),
+            Color32::from_white_alpha(alpha.clamp(0.0, 255.0) as u8),
+        );
+    }
+}
+
+fn rgb(c: Color, gain: f32) -> Color32 {
+    let scale = |v: u8| (v as f32 * gain).clamp(0.0, 255.0) as u8;
+    Color32::from_rgb(scale(c.r), scale(c.g), scale(c.b))
+}
+
 fn noise(index: u32, seed: u32) -> f32 {
     let mut x = index ^ seed.wrapping_mul(0x9e3779b9);
     x = (x ^ (x >> 16)).wrapping_mul(0x7feb352d);
@@ -697,10 +710,9 @@ fn noise(index: u32, seed: u32) -> f32 {
     (x ^ (x >> 16)) as f32 / u32::MAX as f32
 }
 
-// Egui blends premultiplied color. Zero alpha lets overlapping lights add.
 fn light(c: Color, gain: f32) -> Color32 {
     let col = rgb(c, gain);
-    Color32::from_rgb_additive(col.r(), col.g(), col.b())
+    Color32::from_rgb_additive(col.r, col.g, col.b)
 }
 
 fn quad(mesh: &mut Mesh, a: Pos2, b: Pos2, c: Pos2, d: Pos2, colors: [Color32; 4]) {
@@ -747,5 +759,67 @@ fn glow(mesh: &mut Mesh, center: Pos2, radii: Vec2, c: Color, gain: f32) {
             mesh.add_triangle(a + j, b + j, b + j + 1);
             mesh.add_triangle(a + j, b + j + 1, a + j + 1);
         }
+    }
+}
+
+pub(super) fn draw_bar(
+    mesh: &mut Mesh,
+    start: Pos2,
+    dir: Vec2,
+    length: f32,
+    width: f32,
+    fade: f32,
+    colors: [Color32; 2],
+) {
+    let half = width * 0.5;
+    let clear = Color32::TRANSPARENT;
+    for (row, (distance, color)) in [
+        (0.0, colors[0]),
+        (length, colors[1]),
+        (length + fade, clear),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let center = start + dir * distance;
+        let base = mesh.vertices.len() as u32;
+        for (offset, c) in [
+            (-half - fade, clear),
+            (-half, color),
+            (half, color),
+            (half + fade, clear),
+        ] {
+            mesh.colored_vertex(center + dir.rot90() * offset, c);
+        }
+        if row > 0 {
+            for i in base..base + 3 {
+                mesh.add_triangle(i - 4, i - 3, i);
+                mesh.add_triangle(i - 3, i, i + 1);
+            }
+        }
+    }
+}
+
+pub(super) fn add_circle_fill(mesh: &mut Mesh, center: Pos2, radius: f32, fill: Color32) {
+    let segs = 40u32;
+    let base = mesh.vertices.len() as u32;
+    mesh.colored_vertex(center, fill);
+    for i in 0..=segs {
+        let a = (i as f32 / segs as f32) * TAU;
+        mesh.colored_vertex(center + Vec2::angled(a) * radius, fill);
+        if i > 0 {
+            mesh.add_triangle(base, base + i, base + i + 1);
+        }
+    }
+}
+
+pub(super) fn add_circle_ring(mesh: &mut Mesh, center: Pos2, radius: f32, w: f32, col: Color32) {
+    let segs = 48u32;
+    for i in 0..segs {
+        let a0 = (i as f32 / segs as f32) * TAU;
+        let a1 = ((i + 1) as f32 / segs as f32) * TAU;
+        let p0 = center + Vec2::angled(a0) * radius;
+        let p1 = center + Vec2::angled(a1) * radius;
+        stroke(mesh, p0, p1, w, col, col);
     }
 }

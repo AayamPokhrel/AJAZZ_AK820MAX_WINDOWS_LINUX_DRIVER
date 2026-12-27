@@ -11,9 +11,9 @@ use serde::{Deserialize, Serialize};
 #[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 #[cfg(target_os = "linux")]
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 use thiserror::Error;
 use tracing::{error, info, warn};
 
@@ -174,12 +174,16 @@ impl AudioCapture {
                 Self::init_cpal(None)
             }
             AudioSource::Custom(ref target) => {
-                if target.eq_ignore_ascii_case("system") || target.eq_ignore_ascii_case("loopback") {
+                if target.eq_ignore_ascii_case("system") || target.eq_ignore_ascii_case("loopback")
+                {
                     Self::init_system_loopback(None)
-                } else if target.eq_ignore_ascii_case("mic") || target.eq_ignore_ascii_case("microphone") {
+                } else if target.eq_ignore_ascii_case("mic")
+                    || target.eq_ignore_ascii_case("microphone")
+                {
                     Self::init_cpal(None)
                 } else {
-                    Self::init_system_loopback_exact(target).or_else(|_| Self::init_cpal(Some(target)))
+                    Self::init_system_loopback_exact(target)
+                        .or_else(|_| Self::init_cpal(Some(target)))
                 }
             }
         }
@@ -246,7 +250,9 @@ impl AudioCapture {
         };
 
         if !spec.is_valid() {
-            return Err(AudioError::Pulse("Invalid sample spec for PulseAudio".into()));
+            return Err(AudioError::Pulse(
+                "Invalid sample spec for PulseAudio".into(),
+            ));
         }
 
         // Configure ultra-low-latency buffer attributes (~11.6ms fragment size, small max buffer)
@@ -342,13 +348,18 @@ impl AudioCapture {
                     }
                 }
             }
-            found.ok_or_else(|| AudioError::Loopback(format!("output device '{}' not found", target)))?
+            found.ok_or_else(|| {
+                AudioError::Loopback(format!("output device '{}' not found", target))
+            })?
         } else {
-            host.default_output_device()
-                .ok_or_else(|| AudioError::Loopback("no default Windows audio output device".into()))?
+            host.default_output_device().ok_or_else(|| {
+                AudioError::Loopback("no default Windows audio output device".into())
+            })?
         };
 
-        let dev_name = device.name().unwrap_or_else(|_| "Default Output".to_string());
+        let dev_name = device
+            .name()
+            .unwrap_or_else(|_| "Default Output".to_string());
         let config = device.default_output_config()?;
         let display_name = format!("System Desktop Audio Loopback ({})", dev_name);
         info!("WASAPI loopback capturing from output device: {}", dev_name);
@@ -567,7 +578,11 @@ fn stale_loopback_window_decays_to_silence() {
 #[test]
 fn visual_tap_reads_once_without_draining_keyboard_samples() {
     let buffer = Arc::new(Mutex::new(SampleBuffer::new(8)));
-    let mut tap = AudioTap { buffer: buffer.clone(), cursor: 0, sample_rate: 48000 };
+    let mut tap = AudioTap {
+        buffer: buffer.clone(),
+        cursor: 0,
+        sample_rate: 48000,
+    };
     {
         let mut b = buffer.lock().unwrap();
         b.samples.extend([0.1, 0.2, 0.3, 0.4]);
