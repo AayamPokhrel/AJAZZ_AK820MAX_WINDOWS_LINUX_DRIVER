@@ -3,6 +3,22 @@ use ajazz_audio::{reaction::Reaction, AUDIO_BANDS};
 use ajazz_rgb::color::Color;
 use egui::{vec2, Color32, Mesh, Painter, Pos2, Rect, Vec2};
 use std::f32::consts::{PI, TAU};
+use std::sync::OnceLock;
+
+fn glow_unit_circle() -> &'static [Vec2; 24] {
+    static CIRCLE: OnceLock<[Vec2; 24]> = OnceLock::new();
+    CIRCLE.get_or_init(|| std::array::from_fn(|i| Vec2::angled(TAU * i as f32 / 24.0)))
+}
+
+fn orbit_circle_128() -> &'static [Vec2; 128] {
+    static CIRCLE: OnceLock<[Vec2; 128]> = OnceLock::new();
+    CIRCLE.get_or_init(|| std::array::from_fn(|i| Vec2::angled(TAU * i as f32 / 128.0)))
+}
+
+fn snap_circle_112() -> &'static [Vec2; 112] {
+    static CIRCLE: OnceLock<[Vec2; 112]> = OnceLock::new();
+    CIRCLE.get_or_init(|| std::array::from_fn(|i| Vec2::angled(TAU * i as f32 / 112.0)))
+}
 
 /// Display-rate motion combined with the palette from the keyboard renderer.
 pub(super) struct Scene<'a> {
@@ -15,6 +31,8 @@ pub(super) struct Scene<'a> {
     pub beat: f32,
     pub guitar: f32,
     pub vocal: f32,
+    pub guitar_dom: f32,
+    pub drum_dom: f32,
     pub guitar_phase: f32,
     pub vocal_phase: f32,
     pub layers: Reaction,
@@ -30,7 +48,22 @@ pub(super) struct Scene<'a> {
 impl Scene<'_> {
     #[inline]
     fn beat_drive(&self) -> f32 {
-        self.beat.max(self.kick)
+        let d_focus = if self.guitar_dom + self.drum_dom > 0.05 {
+            0.60 + 0.65 * self.drum_dom
+        } else {
+            1.0
+        };
+        (self.beat.max(self.kick) * d_focus).clamp(0.0, 1.0)
+    }
+
+    #[inline]
+    fn guitar_drive(&self) -> f32 {
+        let g_focus = if self.guitar_dom + self.drum_dom > 0.05 {
+            0.55 + 0.72 * self.guitar_dom
+        } else {
+            1.0
+        };
+        (self.guitar * g_focus).clamp(0.0, 1.0)
     }
 
     /// Map Tier 3 Significant Vocal aura onto the active Chaos center.
@@ -88,6 +121,8 @@ impl Scene<'_> {
                     0.081,
                 );
                 let mut mesh = Mesh::default();
+                mesh.vertices.reserve(7_000);
+                mesh.indices.reserve(11_000);
                 self.orbits(&mut mesh);
                 self.vocal_crown(
                     &mut mesh,
@@ -123,7 +158,15 @@ impl Scene<'_> {
             Graphic::Horizon => Self::horizon,
             Graphic::Warp => Self::warp,
         };
+        let (verts_cap, idx_cap) = match graphic {
+            Graphic::Silk => (86_000, 140_000),
+            Graphic::Horizon => (18_000, 28_000),
+            Graphic::Warp => (34_000, 52_000),
+            Graphic::Chaos | Graphic::Chaos2 => (0, 0),
+        };
         let mut mesh = Mesh::default();
+        mesh.vertices.reserve(verts_cap);
+        mesh.indices.reserve(idx_cap);
         mesh.add_colored_rect(self.rect, Color32::from_rgb(3, 4, 10));
         render(self, &mut mesh);
         p.add(mesh);
@@ -187,9 +230,10 @@ impl Scene<'_> {
     fn orbits(&self, mesh: &mut Mesh) {
         let size = self.size();
         let center = self.rect.center();
-        let guitar = self.guitar;
+        let guitar = self.guitar_drive();
         let snap = self.layers.snap.sqrt();
         let ring = 0.126 + 0.088 * self.beat_drive();
+        let orbit_dirs = orbit_circle_128();
         for strand in 0..2 {
             let sign = if strand == 0 { 1. } else { -1. };
             let mut previous = center;
@@ -200,7 +244,7 @@ impl Scene<'_> {
                 let displacement = (3. * angle + sign * self.guitar_phase).sin() * 0.16
                     + (5. * angle - self.guitar_phase).cos() * 0.075;
                 let r = ring * (0.38 + 0.1 * sign + guitar * (0.24 + displacement));
-                let point = center + Vec2::angled(angle) * (size * r);
+                let point = center + orbit_dirs[i % 128] * (size * r);
                 let c = self.color(t);
                 let next = light(c, (0.14 + 0.95 * guitar) * (0.32 + self.band(0.25 + t * 0.3)));
                 if i > 0 {
@@ -227,13 +271,14 @@ impl Scene<'_> {
         }
         if snap > 0.045 {
             let radius = size * (0.18 + 0.34 * (1. - snap));
+            let snap_dirs = snap_circle_112();
             for i in 0..112 {
                 let u = i as f32 / 112.;
                 let c = self
                     .color(0.5 + 0.5 * (TAU * u).cos())
                     .lerp(Color::WHITE, 0.28);
-                let start = center + Vec2::angled(u * TAU) * radius;
-                let end = center + Vec2::angled((u + 1. / 112.) * TAU) * radius;
+                let start = center + snap_dirs[i] * radius;
+                let end = center + snap_dirs[(i + 1) % 112] * radius;
                 stroke(
                     mesh,
                     start,
@@ -313,6 +358,10 @@ impl Scene<'_> {
                 0.035 + 0.32 * self.classic_band(u) + 0.17 * self.classic_kick,
             );
         }
+        let thread_fade: [f32; THREADS] =
+            std::array::from_fn(|j| 0.065 + 0.54 * (1. - j as f32 / THREADS as f32).powi(5));
+        let (sin_da, cos_da) = ((1.4 + self.classic_kick) / THREADS as f32).sin_cos();
+        let (sin_db, cos_db) = (1.15f32 / THREADS as f32).sin_cos();
         for layer in 0..3 {
             let k = layer as f32;
             let phase = [t, -0.77 * t + 2.4, 0.58 * t + 4.7][layer];
@@ -334,26 +383,33 @@ impl Scene<'_> {
                 let c = self.classic_color(u + 0.11 * (u * 6. + phase).sin() + (k - 1.) * 0.12);
                 let strength = (0.31 + 0.86 * level + 0.52 * self.classic_kick + 1.1 * crest)
                     * (0.68 + 0.16 * k);
+                let base_y = self.at(u, 0.5).y;
+                let base_x = self.at(u, 0.5).x;
+                let y_shift = ripple + (k - 1.) * (0.035 + 0.082 * crest);
+                let a0 = u * (7.4 + k * 1.35) + phase + 0.65 * crest;
+                let b0 = u * 4.1 - 0.65 * phase + k;
+                let (mut sin_a, mut cos_a) = a0.sin_cos();
+                let (mut sin_b, mut cos_b) = b0.sin_cos();
                 let mut row = [Pos2::ZERO; THREADS + 1];
                 for (j, point) in row.iter_mut().enumerate() {
                     let v = j as f32 / THREADS as f32;
-                    let a =
-                        u * (7.4 + k * 1.35) + phase + v * (1.4 + self.classic_kick) + 0.65 * crest;
-                    let b = u * 4.1 - 0.65 * phase - v * 1.15 + k;
-                    let y = amplitude * (a.sin() + 0.57 * b.cos())
-                        + ripple
-                        + (k - 1.) * (0.035 + 0.082 * crest)
-                        + 0.035 * (v - 0.5);
-                    *point = self.at(u, 0.5) + vec2(0., size * 0.5 * (2. * y).tanh());
+                    let y = amplitude * (sin_a + 0.57 * cos_b) + y_shift + 0.035 * (v - 0.5);
+                    *point = Pos2::new(base_x, base_y + size * 0.5 * (2. * y).tanh());
+                    let next_sin_a = sin_a * cos_da + cos_a * sin_da;
+                    let next_cos_a = cos_a * cos_da - sin_a * sin_da;
+                    sin_a = next_sin_a;
+                    cos_a = next_cos_a;
+                    let next_cos_b = cos_b * cos_db + sin_b * sin_db;
+                    let next_sin_b = sin_b * cos_db - cos_b * sin_db;
+                    cos_b = next_cos_b;
+                    sin_b = next_sin_b;
                 }
                 // Thread density increases at the folds. Blend light there instead
                 // of sorting translucent surfaces or drawing opaque intersections.
                 let ink = light(c, strength * 0.22);
                 if i > 0 {
                     for j in 0..THREADS {
-                        let strength =
-                            strength * (0.065 + 0.54 * (1. - j as f32 / THREADS as f32).powi(5));
-                        let fill = light(c, strength);
+                        let fill = light(c, strength * thread_fade[j]);
                         quad(mesh, last[j], row[j], row[j + 1], last[j + 1], [fill; 4]);
                         if j % 2 == 0 {
                             stroke(mesh, last[j], row[j], size * 0.0011, last_ink, ink);
@@ -735,12 +791,15 @@ fn glow(mesh: &mut Mesh, center: Pos2, radii: Vec2, c: Color, gain: f32) {
     const N: u32 = 24;
     let first = mesh.vertices.len() as u32;
     mesh.colored_vertex(center, light(c, gain));
-    for i in 0..N {
-        let dir = Vec2::angled(TAU * i as f32 / N as f32) * radii;
+    let inner = light(c, gain * 0.55);
+    let mid = light(c, gain * 0.15);
+    for (i, &unit) in glow_unit_circle().iter().enumerate() {
+        let dir = unit * radii;
+        let i = i as u32;
         let a = first + 1 + i * 3;
         let b = first + 1 + (i + 1) % N * 3;
-        mesh.colored_vertex(center + dir * 0.24, light(c, gain * 0.55));
-        mesh.colored_vertex(center + dir * 0.58, light(c, gain * 0.15));
+        mesh.colored_vertex(center + dir * 0.24, inner);
+        mesh.colored_vertex(center + dir * 0.58, mid);
         mesh.colored_vertex(center + dir, Color32::TRANSPARENT);
         mesh.add_triangle(first, a, b);
         for j in 0..2 {

@@ -2,6 +2,18 @@ use crate::color::Color;
 use crate::layout::{KEYS, TOTAL_LEDS};
 use serde::{Deserialize, Serialize};
 
+const MAX_RIPPLES: usize = 32;
+const MAX_LASERS: usize = 32;
+const MAX_SPARKS: usize = 128;
+const MAX_DROPS: usize = 32;
+
+fn push_bounded<T>(vec: &mut Vec<T>, item: T, cap: usize) {
+    if vec.len() >= cap {
+        vec.remove(0);
+    }
+    vec.push(item);
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TypingMode {
     RandomGradientSplash,
@@ -111,11 +123,11 @@ impl TypingEngine {
         let mut engine = Self {
             mode,
             rng_state: 0x9E3779B97F4A7C15,
-            ripples: Vec::with_capacity(32),
+            ripples: Vec::with_capacity(MAX_RIPPLES),
             temperatures: [0.0; TOTAL_LEDS],
-            lasers: Vec::with_capacity(32),
-            sparks: Vec::with_capacity(128),
-            matrix_drops: Vec::with_capacity(32),
+            lasers: Vec::with_capacity(MAX_LASERS),
+            sparks: Vec::with_capacity(MAX_SPARKS),
+            matrix_drops: Vec::with_capacity(MAX_DROPS),
             current_gradient_stops: [
                 Color::new(0, 242, 254),
                 Color::new(79, 172, 254),
@@ -186,16 +198,20 @@ impl TypingEngine {
                 }
 
                 let col = self.random_neon_color();
-                self.ripples.push(Ripple {
-                    x,
-                    y,
-                    radius: 0.0,
-                    max_radius: 550.0,
-                    speed: 480.0,
-                    color: col,
-                    lifetime: 1.1,
-                    age: 0.0,
-                });
+                push_bounded(
+                    &mut self.ripples,
+                    Ripple {
+                        x,
+                        y,
+                        radius: 0.0,
+                        max_radius: 550.0,
+                        speed: 480.0,
+                        color: col,
+                        lifetime: 1.1,
+                        age: 0.0,
+                    },
+                    MAX_RIPPLES,
+                );
             }
 
             TypingMode::ChaosRoulette => {
@@ -206,20 +222,28 @@ impl TypingEngine {
                 match fx_type {
                     0 => {
                         // Laser
-                        self.lasers.push(LaserBeam { x, y, color: neon_color, age: 0.0, lifetime: 0.6 });
+                        push_bounded(
+                            &mut self.lasers,
+                            LaserBeam { x, y, color: neon_color, age: 0.0, lifetime: 0.6 },
+                            MAX_LASERS,
+                        );
                     }
                     1 => {
                         // Shockwave
-                        self.ripples.push(Ripple {
-                            x,
-                            y,
-                            radius: 0.0,
-                            max_radius: 400.0,
-                            speed: 520.0,
-                            color: neon_color,
-                            lifetime: 0.8,
-                            age: 0.0,
-                        });
+                        push_bounded(
+                            &mut self.ripples,
+                            Ripple {
+                                x,
+                                y,
+                                radius: 0.0,
+                                max_radius: 400.0,
+                                speed: 520.0,
+                                color: neon_color,
+                                lifetime: 0.8,
+                                age: 0.0,
+                            },
+                            MAX_RIPPLES,
+                        );
                     }
                     2 => {
                         // Thermal injection
@@ -233,44 +257,56 @@ impl TypingEngine {
                             let angle = self.lcg_rand() * std::f32::consts::PI * 2.0;
                             let spd = 60.0 + self.lcg_rand() * 180.0;
                             let lifetime = 0.5 + self.lcg_rand() * 0.4;
-                            self.sparks.push(SparkParticle {
-                                x,
-                                y,
-                                vx: angle.cos() * spd,
-                                vy: angle.sin() * spd,
-                                color: neon_color,
-                                age: 0.0,
-                                lifetime,
-                            });
+                            push_bounded(
+                                &mut self.sparks,
+                                SparkParticle {
+                                    x,
+                                    y,
+                                    vx: angle.cos() * spd,
+                                    vy: angle.sin() * spd,
+                                    color: neon_color,
+                                    age: 0.0,
+                                    lifetime,
+                                },
+                                MAX_SPARKS,
+                            );
                         }
                     }
                     _ => {
                         // Matrix drop
-                        self.matrix_drops.push(MatrixDrop {
-                            x,
-                            col,
-                            y: 0.0,
-                            speed: 380.0,
-                            color: neon_color,
-                            age: 0.0,
-                            lifetime: 0.9,
-                        });
+                        push_bounded(
+                            &mut self.matrix_drops,
+                            MatrixDrop {
+                                x,
+                                col,
+                                y: 0.0,
+                                speed: 380.0,
+                                color: neon_color,
+                                age: 0.0,
+                                lifetime: 0.9,
+                            },
+                            MAX_DROPS,
+                        );
                     }
                 }
             }
 
             TypingMode::ShockwaveRipple => {
                 let col = self.random_neon_color();
-                self.ripples.push(Ripple {
-                    x,
-                    y,
-                    radius: 0.0,
-                    max_radius: 520.0,
-                    speed: 460.0,
-                    color: col,
-                    lifetime: 0.9,
-                    age: 0.0,
-                });
+                push_bounded(
+                    &mut self.ripples,
+                    Ripple {
+                        x,
+                        y,
+                        radius: 0.0,
+                        max_radius: 520.0,
+                        speed: 460.0,
+                        color: col,
+                        lifetime: 0.9,
+                        age: 0.0,
+                    },
+                    MAX_RIPPLES,
+                );
             }
 
             TypingMode::ThermalHeatmap => {
@@ -282,20 +318,28 @@ impl TypingEngine {
             TypingMode::MatrixCodeRain => {
                 let col_neon = Color::new(0, 255, 65);
                 let speed = 320.0 + self.lcg_rand() * 120.0;
-                self.matrix_drops.push(MatrixDrop {
-                    x,
-                    col,
-                    y: 0.0,
-                    speed,
-                    color: col_neon,
-                    age: 0.0,
-                    lifetime: 0.8,
-                });
+                push_bounded(
+                    &mut self.matrix_drops,
+                    MatrixDrop {
+                        x,
+                        col,
+                        y: 0.0,
+                        speed,
+                        color: col_neon,
+                        age: 0.0,
+                        lifetime: 0.8,
+                    },
+                    MAX_DROPS,
+                );
             }
 
             TypingMode::CrossfireLaser => {
                 let col = self.random_neon_color();
-                self.lasers.push(LaserBeam { x, y, color: col, age: 0.0, lifetime: 0.55 });
+                push_bounded(
+                    &mut self.lasers,
+                    LaserBeam { x, y, color: col, age: 0.0, lifetime: 0.55 },
+                    MAX_LASERS,
+                );
             }
 
             TypingMode::StarlightSparks => {
@@ -304,33 +348,56 @@ impl TypingEngine {
                     let angle = self.lcg_rand() * std::f32::consts::PI * 2.0;
                     let spd = 70.0 + self.lcg_rand() * 160.0;
                     let lifetime = 0.6 + self.lcg_rand() * 0.4;
-                    self.sparks.push(SparkParticle {
-                        x,
-                        y,
-                        vx: angle.cos() * spd,
-                        vy: angle.sin() * spd,
-                        color: col,
-                        age: 0.0,
-                        lifetime,
-                    });
+                    push_bounded(
+                        &mut self.sparks,
+                        SparkParticle {
+                            x,
+                            y,
+                            vx: angle.cos() * spd,
+                            vy: angle.sin() * spd,
+                            color: col,
+                            age: 0.0,
+                            lifetime,
+                        },
+                        MAX_SPARKS,
+                    );
                 }
             }
 
             TypingMode::CosmicAurora => {
                 self.aurora_surge = (self.aurora_surge + 0.4).min(1.5);
                 let col = self.random_neon_color();
-                self.ripples.push(Ripple {
-                    x,
-                    y,
-                    radius: 0.0,
-                    max_radius: 350.0,
-                    speed: 380.0,
-                    color: col,
-                    lifetime: 0.7,
-                    age: 0.0,
-                });
+                push_bounded(
+                    &mut self.ripples,
+                    Ripple {
+                        x,
+                        y,
+                        radius: 0.0,
+                        max_radius: 350.0,
+                        speed: 380.0,
+                        color: col,
+                        lifetime: 0.7,
+                        age: 0.0,
+                    },
+                    MAX_RIPPLES,
+                );
             }
         }
+    }
+
+    /// Returns true once all particle, gradient, flash, and thermal animations have settled.
+    pub fn is_idle(&self) -> bool {
+        self.mode != TypingMode::CosmicAurora
+            && self.ripples.is_empty()
+            && self.lasers.is_empty()
+            && self.sparks.is_empty()
+            && self.matrix_drops.is_empty()
+            && (self.mode != TypingMode::RandomGradientSplash || self.gradient_transition >= 1.0)
+            && self.key_flashes.iter().all(|&f| f <= 0.01)
+            && (!matches!(
+                self.mode,
+                TypingMode::ThermalHeatmap | TypingMode::ChaosRoulette
+            ) || self.temperatures.iter().all(|&t| t <= 0.05))
     }
 
     pub fn update(&mut self, dt: f32) -> [Color; TOTAL_LEDS] {
@@ -629,5 +696,27 @@ fn temperature_to_fire_color(t: f32) -> Color {
         // Golden to blinding white-hot plasma
         let f = ((t - 1.25) / 1.25).min(1.0);
         Color::new(255, 210, 30).lerp(Color::new(255, 255, 255), f)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_bursts_remain_bounded_and_settle_to_idle() {
+        let mut engine = TypingEngine::new(TypingMode::StarlightSparks);
+        assert!(engine.is_idle());
+        for i in 0..40 {
+            engine.on_key_down(i % TOTAL_LEDS, 1, i % 15, 200.0, 120.0);
+        }
+        assert!(engine.sparks.len() <= MAX_SPARKS);
+        assert!(!engine.is_idle());
+
+        for _ in 0..30 {
+            engine.update(0.05);
+        }
+        assert!(engine.sparks.is_empty());
+        assert!(engine.is_idle());
     }
 }

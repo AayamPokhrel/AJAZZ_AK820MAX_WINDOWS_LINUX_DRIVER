@@ -133,6 +133,18 @@ pub struct PersistentConfig {
     pub music: MusicVisualizerSavedConfig,
     pub canvas: CustomCanvasSavedConfig,
     pub device: DeviceSavedConfig,
+    #[serde(default = "default_panel_visualizer_mode")]
+    pub panel_visualizer_mode: String,
+    #[serde(default = "default_panel_visualizer_enabled")]
+    pub panel_visualizer_enabled: bool,
+}
+
+fn default_panel_visualizer_mode() -> String {
+    "Chaos".to_string()
+}
+
+fn default_panel_visualizer_enabled() -> bool {
+    true
 }
 
 impl Default for PersistentConfig {
@@ -143,6 +155,8 @@ impl Default for PersistentConfig {
             music: MusicVisualizerSavedConfig::default(),
             canvas: CustomCanvasSavedConfig::default(),
             device: DeviceSavedConfig::default(),
+            panel_visualizer_mode: default_panel_visualizer_mode(),
+            panel_visualizer_enabled: default_panel_visualizer_enabled(),
         }
     }
 }

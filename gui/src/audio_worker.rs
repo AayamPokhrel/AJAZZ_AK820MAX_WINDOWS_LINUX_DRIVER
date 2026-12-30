@@ -5,7 +5,7 @@ use ajazz_audio::visualizer::{MusicRenderer, VisualizerConfig};
 use ajazz_hid::AjazzDevice;
 use ajazz_rgb::color::Color;
 use ajazz_rgb::layout::TOTAL_LEDS;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -45,9 +45,11 @@ impl Default for AudioVisualizerState {
 pub struct AudioVisualizerWorker {
     state: Arc<Mutex<AudioVisualizerState>>,
     config: Arc<Mutex<VisualizerConfig>>,
+    config_version: Arc<AtomicU64>,
     action_trigger: Arc<AtomicUsize>,
     running: Arc<AtomicBool>,
     tap: Arc<Mutex<Option<ajazz_audio::capture::AudioTap>>>,
+    frame_notify: Option<Arc<(Mutex<Option<[Color; TOTAL_LEDS]>>, std::sync::Condvar)>>,
     handle: Option<JoinHandle<()>>,
     hid_handle: Option<JoinHandle<()>>,
 }
@@ -56,15 +58,18 @@ impl AudioVisualizerWorker {
     pub fn new() -> Self {
         let state = Arc::new(Mutex::new(AudioVisualizerState::default()));
         let config = Arc::new(Mutex::new(VisualizerConfig::default()));
+        let config_version = Arc::new(AtomicU64::new(1));
         let action_trigger = Arc::new(AtomicUsize::new(0));
         let running = Arc::new(AtomicBool::new(false));
 
         Self {
             state,
             config,
+            config_version,
             action_trigger,
             running,
             tap: Default::default(),
+            frame_notify: None,
             handle: None,
             hid_handle: None,
         }
@@ -85,6 +90,7 @@ impl AudioVisualizerWorker {
     pub fn update_config(&self, config: VisualizerConfig) {
         if let Ok(mut cfg) = self.config.lock() {
             *cfg = config;
+            self.config_version.fetch_add(1, Ordering::Release);
         }
     }
 
@@ -106,6 +112,10 @@ impl AudioVisualizerWorker {
             self.update_config(config);
             return;
         }
+        // Clean up finished handles if an earlier run errored out before stop() was called.
+        if self.handle.is_some() || self.hid_handle.is_some() {
+            self.stop();
+        }
 
         self.update_config(config);
         self.running.store(true, Ordering::SeqCst);
@@ -113,6 +123,7 @@ impl AudioVisualizerWorker {
         let tap = Arc::clone(&self.tap);
         let state_clone = Arc::clone(&self.state);
         let config_clone = Arc::clone(&self.config);
+        let config_version = Arc::clone(&self.config_version);
         let trigger_clone = Arc::clone(&self.action_trigger);
         let running_clone = Arc::clone(&self.running);
         let running_hid = Arc::clone(&self.running);
@@ -120,6 +131,7 @@ impl AudioVisualizerWorker {
         // Single-slot conflated frame buffer for direct HID writing
         let latest_frame: Arc<(Mutex<Option<[Color; TOTAL_LEDS]>>, std::sync::Condvar)> =
             Arc::new((Mutex::new(None), std::sync::Condvar::new()));
+        self.frame_notify = Some(Arc::clone(&latest_frame));
         let frame_producer = Arc::clone(&latest_frame);
         let frame_consumer = Arc::clone(&latest_frame);
 
@@ -182,8 +194,11 @@ impl AudioVisualizerWorker {
             analyzer.set_decay_speed(initial_cfg.decay_speed);
             analyzer.set_peak_hold(initial_cfg.peak_hold);
 
+            let mut seen_cfg_ver = config_version.load(Ordering::Acquire);
+            let mut cur_fps = initial_cfg.fps;
             let mut classic_renderer = MusicRenderer::with_config(initial_cfg.clone());
             let mut renderer = MusicRenderer::with_config(initial_cfg);
+            let mut fft_pcm = Vec::with_capacity(FFT_SIZE);
 
             {
                 let mut st = state_clone.lock().unwrap();
@@ -198,22 +213,24 @@ impl AudioVisualizerWorker {
                 let dt = last_instant.elapsed().as_secs_f32().max(0.001);
                 last_instant = start_tick;
 
-                // Sync dynamic config updates in-place (<1ms)
-                let cur_fps = if let Ok(cfg) = config_clone.lock() {
-                    analyzer.set_sensitivity(cfg.sensitivity);
-                    analyzer.set_noise_gate(cfg.noise_gate);
-                    analyzer.set_decay_speed(cfg.decay_speed);
-                    analyzer.set_peak_hold(cfg.peak_hold);
-                    reaction.set_params(cfg.sensitivity, cfg.noise_gate);
-                    for output in [&mut renderer, &mut classic_renderer] {
-                        output.config.style = cfg.style;
-                        output.config.color_mode = cfg.color_mode.clone();
-                        output.config.morph_speed = cfg.morph_speed;
+                // Apply dynamic config updates only when modified instead of cloning every frame.
+                let latest_ver = config_version.load(Ordering::Acquire);
+                if latest_ver != seen_cfg_ver {
+                    if let Ok(cfg) = config_clone.lock() {
+                        analyzer.set_sensitivity(cfg.sensitivity);
+                        analyzer.set_noise_gate(cfg.noise_gate);
+                        analyzer.set_decay_speed(cfg.decay_speed);
+                        analyzer.set_peak_hold(cfg.peak_hold);
+                        reaction.set_params(cfg.sensitivity, cfg.noise_gate);
+                        for output in [&mut renderer, &mut classic_renderer] {
+                            output.config.style = cfg.style;
+                            output.config.color_mode = cfg.color_mode.clone();
+                            output.config.morph_speed = cfg.morph_speed;
+                        }
+                        cur_fps = cfg.fps;
+                        seen_cfg_ver = latest_ver;
                     }
-                    cfg.fps
-                } else {
-                    60
-                };
+                }
 
                 // Check action triggers
                 let action = trigger_clone.swap(0, Ordering::Relaxed);
@@ -244,9 +261,9 @@ impl AudioVisualizerWorker {
                 };
                 analyzer.sync_features(features);
 
-                let pcm = capture.read_latest(FFT_SIZE);
-                if !pcm.is_empty() {
-                    analyzer.update_with_meters(&pcm, dt, Some(&mut classic));
+                capture.read_latest_into(FFT_SIZE, &mut fft_pcm);
+                if !fft_pcm.is_empty() {
+                    analyzer.update_with_meters(&fft_pcm, dt, Some(&mut classic));
                 }
 
                 let frame = renderer.render(&analyzer, dt);
@@ -282,6 +299,7 @@ impl AudioVisualizerWorker {
                 }
             }
 
+            frame_producer.1.notify_all();
             *tap.lock().unwrap() = None;
             // Cleanup when stopped
             if let Ok(mut st) = state_clone.lock() {
@@ -303,6 +321,9 @@ impl AudioVisualizerWorker {
 
     pub fn stop(&mut self) {
         self.running.store(false, Ordering::SeqCst);
+        if let Some(notify) = self.frame_notify.take() {
+            notify.1.notify_all();
+        }
         if let Some(h) = self.handle.take() {
             let _ = h.join();
         }

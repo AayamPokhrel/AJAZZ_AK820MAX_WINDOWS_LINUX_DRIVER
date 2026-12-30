@@ -9,6 +9,21 @@ use ajazz_rgb::{color::Color, layout::KEYS};
 use egui::{vec2, Color32, Context, Key, Mesh, Painter, Rect, Stroke, Vec2, ViewportCommand};
 use std::f32::consts::TAU;
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::OnceLock;
+
+fn chaos_point_dirs() -> &'static [Vec2; 180] {
+    static DIRS: OnceLock<[Vec2; 180]> = OnceLock::new();
+    DIRS.get_or_init(|| std::array::from_fn(|i| Vec2::angled(i as f32 * 2.399963)))
+}
+
+const BALL_BARS: usize = AUDIO_BANDS * 6;
+
+fn ball_bar_dirs() -> &'static [Vec2; BALL_BARS] {
+    static DIRS: OnceLock<[Vec2; BALL_BARS]> = OnceLock::new();
+    DIRS.get_or_init(|| {
+        std::array::from_fn(|i| Vec2::angled(TAU * (i as f32 / BALL_BARS as f32 + 0.25)))
+    })
+}
 
 mod scenes;
 
@@ -61,6 +76,7 @@ pub struct PartyView {
     pending: Option<Receiver<DaemonResponse>>,
     remote: Option<AudioVisualizerState>,
     retry_at: f64,
+    sent_graphic: Option<Graphic>,
 }
 
 struct VisualInput {
@@ -156,14 +172,23 @@ struct Motion {
     kick: f32,
     guitar: f32,
     vocal: f32,
+    guitar_dom: f32,
+    drum_dom: f32,
     guitar_trigger: f32,
 }
 
 impl Motion {
     fn react_features(&mut self, features: MusicalFeatures, dt: f32) {
+        self.guitar_dom = features.guitar_dom;
+        self.drum_dom = features.drum_dom;
+        let d_focus = if features.guitar_dom + features.drum_dom > 0.05 {
+            0.55 + 0.70 * features.drum_dom
+        } else {
+            1.0
+        };
         self.react_inner(
             features.reaction(),
-            features.beat.max(features.kick),
+            features.beat.max(features.kick).max(features.drums * d_focus),
             (features.guitar, features.vocal),
             features.guitar_hit,
             dt,
@@ -245,6 +270,7 @@ impl PartyView {
             pending: None,
             remote: None,
             retry_at: 0.0,
+            sent_graphic: None,
         }
     }
 
@@ -376,6 +402,8 @@ impl PartyView {
             beat: self.motion.kick,
             guitar: self.motion.guitar,
             vocal: self.motion.vocal,
+            guitar_dom: self.motion.guitar_dom,
+            drum_dom: self.motion.drum_dom,
             guitar_phase: self.motion.guitar_phase,
             vocal_phase: self.motion.vocal_phase,
             layers: self.motion.layers,
@@ -424,6 +452,11 @@ impl PartyView {
                 });
         } else {
             ctx.set_cursor_icon(egui::CursorIcon::None);
+        }
+        if self.sent_graphic != Some(*graphic) {
+            let name = GRAPHICS.iter().find(|(candidate, _)| *candidate == *graphic).map(|(_, name)| *name).unwrap_or("Chaos");
+            coordinator.set_visualizer_mode(name);
+            self.sent_graphic = Some(*graphic);
         }
         if close {
             ctx.send_viewport_cmd(ViewportCommand::Fullscreen(self.was_fullscreen));
@@ -490,6 +523,8 @@ fn paint_lights(p: &Painter, rect: Rect, colors: &Palette, phase: f32, energy: f
     const W: u32 = 64;
     const H: u32 = 36;
     let mut mesh = Mesh::default();
+    mesh.vertices.reserve(((W + 1) * (H + 1)) as usize);
+    mesh.indices.reserve((W * H * 6) as usize);
     let size = rect.size().min_elem().max(1.0);
     for y in 0..=H {
         let v = y as f32 / H as f32;
@@ -514,10 +549,9 @@ fn paint_lights(p: &Painter, rect: Rect, colors: &Palette, phase: f32, energy: f
     p.add(mesh);
 
     // Small points drift outward faster as the music grows louder.
-    for i in 0..180 {
-        let angle = i as f32 * 2.399963;
+    for (i, &dir) in chaos_point_dirs().iter().enumerate() {
         let travel = (i as f32 * 0.347 + phase * 0.11).fract();
-        let pos = rect.center() + Vec2::angled(angle) * (size * (0.21 + travel));
+        let pos = rect.center() + dir * (size * (0.21 + travel));
         let alpha = (TAU * 0.5 * travel).sin() * (44.0 + 135.0 * energy);
         p.circle_filled(
             pos,
@@ -582,24 +616,26 @@ pub(super) fn paint_ball_with(
     base_ratio: f32,
     kick_ratio: f32,
 ) {
-    const BARS: usize = AUDIO_BANDS * 6;
     let center = rect.center();
     let size = rect.size().min_elem();
     let radius = size * (base_ratio + kick_ratio * kick);
     p.circle_filled(center, radius, Color32::from_black_alpha(218));
     let mut bars = Mesh::default();
+    bars.vertices.reserve(BALL_BARS * 12);
+    bars.indices.reserve(BALL_BARS * 36);
     let mut glow = Mesh::default();
+    glow.vertices.reserve(BALL_BARS * 12);
+    glow.indices.reserve(BALL_BARS * 36);
     let pixel = 1.0 / p.ctx().pixels_per_point();
-    for i in 0..BARS {
-        let turn = i as f32 / BARS as f32;
+    for (i, &dir) in ball_bar_dirs().iter().enumerate() {
+        let turn = i as f32 / BALL_BARS as f32;
         // Mirror the spectrum around the vertical axis, bass at the bottom.
         let t = 1.0 - (2.0 * turn - 1.0).abs();
-        let dir = Vec2::angled(TAU * (turn + 0.25));
         let level = level_at(levels, t);
         let color = sample(colors, t);
         let start = center + dir * radius;
         let length = size * (0.018 + level * 0.227);
-        let width = TAU * radius / BARS as f32 * 0.72;
+        let width = TAU * radius / BALL_BARS as f32 * 0.72;
         let bright = rgb(color, 1.65);
         let root = rgb(color.lerp(Color::WHITE, 0.45), 1.2);
         bar(
@@ -754,6 +790,8 @@ mod tests {
                     beat: volume,
                     guitar: volume,
                     vocal: volume,
+                    guitar_dom: 0.0,
+                    drum_dom: 0.0,
                     guitar_phase: 1.1,
                     vocal_phase: 0.8,
                     layers: Reaction {
@@ -832,6 +870,8 @@ mod tests {
                 beat,
                 guitar,
                 vocal,
+                guitar_dom: 0.0,
+                drum_dom: 0.0,
                 guitar_phase: 0.7,
                 vocal_phase: 0.5,
                 energy: 0.4,

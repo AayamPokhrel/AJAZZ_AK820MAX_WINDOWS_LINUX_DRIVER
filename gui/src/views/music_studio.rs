@@ -156,7 +156,13 @@ pub fn render_music_studio(
         },
         true,
     );
-    picker(ui, "Fullscreen graphic", &mut s.graphic, GRAPHICS);
+    if picker(ui, "Fullscreen graphic", &mut s.graphic, GRAPHICS) {
+        let name = GRAPHICS
+            .iter()
+            .find(|(candidate, _)| *candidate == s.graphic)
+            .map_or("Chaos", |(_, name)| *name);
+        hw.set_visualizer_mode(name);
+    }
     let fullscreen = ui
         .add_enabled_ui(audio.is_active, |ui| {
             action(ui, "Party Fullscreen     F11", false)

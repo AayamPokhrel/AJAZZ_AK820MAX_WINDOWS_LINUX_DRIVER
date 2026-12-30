@@ -54,6 +54,9 @@ install -Dm644 nix/ak820d.service %{buildroot}%{_userunitdir}/ak820d.service
 
 # Desktop entry
 install -Dm644 assets/ajazz-ak820-max.desktop %{buildroot}%{_datadir}/applications/ajazz-ak820-max.desktop
+install -Dm644 gnome-extension/ak820-visualizer@ajazz-linux.org/metadata.json %{buildroot}%{_datadir}/gnome-shell/extensions/ak820-visualizer@ajazz-linux.org/metadata.json
+install -Dm644 gnome-extension/ak820-visualizer@ajazz-linux.org/extension.js %{buildroot}%{_datadir}/gnome-shell/extensions/ak820-visualizer@ajazz-linux.org/extension.js
+install -Dm644 gnome-extension/ak820-visualizer@ajazz-linux.org/stylesheet.css %{buildroot}%{_datadir}/gnome-shell/extensions/ak820-visualizer@ajazz-linux.org/stylesheet.css
 
 # Icons
 install -Dm644 assets/icons/ajazz-ak820-max.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/ajazz-ak820-max.svg
@@ -65,12 +68,16 @@ done
 %post
 udevadm control --reload-rules || :
 udevadm trigger --subsystem-match=hidraw || :
+    udevadm trigger --subsystem-match=input || :
+    udevadm settle || :
 update-desktop-database %{_datadir}/applications || :
 gtk-update-icon-cache -q -t -f %{_datadir}/icons/hicolor || :
 
 %postun
 udevadm control --reload-rules || :
 udevadm trigger --subsystem-match=hidraw || :
+udevadm trigger --subsystem-match=input || :
+udevadm settle || :
 update-desktop-database %{_datadir}/applications || :
 gtk-update-icon-cache -q -t -f %{_datadir}/icons/hicolor || :
 
@@ -83,6 +90,9 @@ gtk-update-icon-cache -q -t -f %{_datadir}/icons/hicolor || :
 %{_udevrulesdir}/70-ajazz-ak820.rules
 %{_userunitdir}/ak820d.service
 %{_datadir}/applications/ajazz-ak820-max.desktop
+%{_datadir}/gnome-shell/extensions/ak820-visualizer@ajazz-linux.org/metadata.json
+%{_datadir}/gnome-shell/extensions/ak820-visualizer@ajazz-linux.org/extension.js
+%{_datadir}/gnome-shell/extensions/ak820-visualizer@ajazz-linux.org/stylesheet.css
 %{_datadir}/icons/hicolor/scalable/apps/ajazz-ak820-max.svg
 %{_datadir}/icons/hicolor/*/apps/ajazz-ak820-max.png
 

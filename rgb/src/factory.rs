@@ -27,6 +27,16 @@ impl FactoryPreview {
         }
     }
 
+    pub fn is_idle(&self, settings: &EffectSettings) -> bool {
+        match settings.mode {
+            EffectMode::Off | EffectMode::Static => true,
+            EffectMode::KeyBreathing | EffectMode::Ejection | EffectMode::Ripple => {
+                self.presses.is_empty()
+            }
+            _ => false,
+        }
+    }
+
     pub fn press(&mut self, mode: EffectMode, key: &'static KeyDef, clock: f32) {
         self.select(mode);
         if mode.is_typing_reactive() && mode.to_typing_mode().is_none() {
@@ -38,13 +48,22 @@ impl FactoryPreview {
     pub fn frame(&mut self, settings: &EffectSettings, clock: f32) -> [Color; TOTAL_LEDS] {
         self.select(settings.mode);
         let rate = settings.speed.clamp(1, 5) as f32 / 4.;
-        self.presses
-            .retain(|(_, start)| (clock - start) * rate < 1.6);
+        let press_age = |start: f32| {
+            let dt = if clock >= start {
+                clock - start
+            } else if start - clock > 60. {
+                clock + 120. - start
+            } else {
+                0.
+            };
+            dt * rate
+        };
+        self.presses.retain(|(_, start)| press_age(*start) < 1.6);
         let color = settings.hardware_palette().to_color();
         let brightness = settings.brightness.clamp(1, 5) as f32 / 5.;
         let mut frame = render(settings.mode, clock * rate, color, brightness);
         for &(origin, start) in &self.presses {
-            let age = (clock - start) * rate;
+            let age = press_age(start);
             let hue = origin.hw_idx as f32 * 0.618 + start * 0.23;
             for key in KEYS {
                 let dx = (key.rect.center_x() - origin.rect.center_x()) / 35.;

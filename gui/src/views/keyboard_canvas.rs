@@ -3,7 +3,15 @@ use ajazz_rgb::color::Color;
 use ajazz_rgb::layout::{KEYS, TOTAL_LEDS};
 use egui::{vec2, Color32, Pos2, Rect, Sense, Stroke, Ui};
 use std::collections::HashSet;
+use std::sync::OnceLock;
 use std::time::SystemTime;
+
+fn knob_tick_dirs() -> &'static [egui::Vec2; 48] {
+    static DIRS: OnceLock<[egui::Vec2; 48]> = OnceLock::new();
+    DIRS.get_or_init(|| {
+        std::array::from_fn(|i| egui::Vec2::angled(i as f32 * std::f32::consts::TAU / 48.))
+    })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PresetSelection {
@@ -378,8 +386,7 @@ pub fn draw_keyboard(
 
     let knob = point(537., 29.);
     p.circle_filled(knob, 18. * scale, Color32::BLACK);
-    for i in 0..48 {
-        let d = egui::Vec2::angled(i as f32 * std::f32::consts::TAU / 48.);
+    for &d in knob_tick_dirs() {
         p.line_segment(
             [knob + d * 14. * scale, knob + d * 16. * scale],
             Stroke::new(scale, Color32::from_gray(131)),
@@ -475,7 +482,11 @@ pub fn draw_keyboard(
                 tint(205, 0.42),
             );
         } else {
-            let len = key.label.chars().count();
+            let len = if key.label.is_ascii() {
+                key.label.len()
+            } else {
+                key.label.chars().count()
+            };
             let label = if len == 2 && key.label.is_ascii() && key.row != 0 && key.name != "fn" {
                 &key.label[..1]
             } else {

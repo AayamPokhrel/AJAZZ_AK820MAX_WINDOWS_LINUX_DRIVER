@@ -79,6 +79,12 @@ pub enum DaemonRequest {
         morph_speed: Option<f32>,
     },
     GetMusicFrame,
+    GetLightingState,
+    VisualizerClient {
+        enabled: bool,
+    },
+    SetVisualizerMode { mode: String },
+    SetVisualizerEnabled { enabled: bool },
     StopMusic,
     ShuffleMusicZones,
     RerollMusicMosaic,
@@ -113,6 +119,21 @@ pub enum DaemonResponse {
         #[serde(default)]
         dynamics: Option<ajazz_audio::spectrum::Dynamics>,
     },
+    LightingState {
+        version: u8,
+        category: String,
+        effect: String,
+        visualizer: String,
+        enabled: bool,
+        colors: Vec<Color>,
+        #[serde(default)]
+        audio_levels: Vec<f32>,
+        intensity: f32,
+        beat: bool,
+        client_enabled: bool,
+        #[serde(default = "default_panel_enabled")]
+        panel_enabled: bool,
+    },
     Ok {
         message: String,
     },
@@ -123,6 +144,10 @@ pub enum DaemonResponse {
     Error {
         message: String,
     },
+}
+
+fn default_panel_enabled() -> bool {
+    true
 }
 
 async fn connect_daemon() -> io::Result<impl AsyncRead + AsyncWrite + Unpin> {
@@ -366,7 +391,17 @@ impl HardwareCoordinator {
                         CoordinatorCmd::Refresh { preferred } => {
                             let devs = enumerate_devices();
                             // 1. Try daemon first
-                            let res = rt.block_on(send_daemon_request(DaemonRequest::GetStatus));
+                            let mut res = rt.block_on(send_daemon_request(DaemonRequest::GetStatus));
+                            // A discoverable keyboard should be owned by the existing
+                            // ak820d service, including when the GUI started first.
+                            if !matches!(res, Ok(DaemonResponse::Status(_))) && !devs.is_empty() {
+                                if let Ok(stream) = rt.block_on(connect_for_stream(
+                                    connect_daemon,
+                                    || start_daemon(preferred),
+                                )) {
+                                    res = rt.block_on(exchange(stream, DaemonRequest::GetStatus));
+                                }
+                            }
                             if let Ok(DaemonResponse::Status(st)) = res {
                                 let mut s = shared_bg.write();
                                 s.mode = ConnectionMode::ConnectedDaemon;
@@ -416,7 +451,19 @@ impl HardwareCoordinator {
 
                             // Re-probe status
                             let devs = enumerate_devices();
-                            let res = rt.block_on(send_daemon_request(DaemonRequest::GetStatus));
+                            let mut res = rt.block_on(send_daemon_request(DaemonRequest::GetStatus));
+                            if !matches!(res, Ok(DaemonResponse::Status(_))) && !devs.is_empty() {
+                                if let Ok(stream) = rt.block_on(connect_for_stream(
+                                    connect_daemon,
+                                    || start_daemon(pref),
+                                )) {
+                                    let _ = rt.block_on(exchange(stream, DaemonRequest::SetMode {
+                                        mode: mode_arg(pref).to_string(),
+                                        device: None,
+                                    }));
+                                    res = rt.block_on(send_daemon_request(DaemonRequest::GetStatus));
+                                }
+                            }
                             if let Ok(DaemonResponse::Status(st)) = res {
                                 let mut s = shared_bg.write();
                                 s.mode = ConnectionMode::ConnectedDaemon;
@@ -538,6 +585,18 @@ impl HardwareCoordinator {
         let (tx, rx) = std::sync::mpsc::channel();
         let _ = self.cmd_tx.send(CoordinatorCmd::MusicFrame(tx));
         rx
+    }
+
+    pub fn set_visualizer_mode(&self, mode: &str) {
+        let _ = self.cmd_tx.send(CoordinatorCmd::DaemonReq(DaemonRequest::SetVisualizerMode {
+            mode: mode.to_string(),
+        }));
+    }
+
+    pub fn set_visualizer_enabled(&self, enabled: bool) {
+        let _ = self.cmd_tx.send(CoordinatorCmd::DaemonReq(DaemonRequest::SetVisualizerEnabled {
+            enabled,
+        }));
     }
 
     /// Set preferred hardware connection (Wired, 2.4G, Bluetooth, or None for Auto)

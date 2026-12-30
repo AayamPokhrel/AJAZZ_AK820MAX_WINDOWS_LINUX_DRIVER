@@ -54,6 +54,11 @@ rustPlatform.buildRustPackage {
     # Install Freedesktop .desktop entry
     install -Dm644 assets/ajazz-ak820-max.desktop $out/share/applications/ajazz-ak820-max.desktop
 
+    # GNOME Shell extension runs in the host Shell and consumes the ak820d socket.
+    install -Dm644 gnome-extension/ak820-visualizer@ajazz-linux.org/metadata.json $out/share/gnome-shell/extensions/ak820-visualizer@ajazz-linux.org/metadata.json
+    install -Dm644 gnome-extension/ak820-visualizer@ajazz-linux.org/extension.js $out/share/gnome-shell/extensions/ak820-visualizer@ajazz-linux.org/extension.js
+    install -Dm644 gnome-extension/ak820-visualizer@ajazz-linux.org/stylesheet.css $out/share/gnome-shell/extensions/ak820-visualizer@ajazz-linux.org/stylesheet.css
+
     # Install scalable and raster icons
     install -Dm644 assets/icons/ajazz-ak820-max.svg $out/share/icons/hicolor/scalable/apps/ajazz-ak820-max.svg
     for size in 48x48 64x64 128x128 256x256 512x512; do

@@ -313,6 +313,15 @@ fn vibrant_hsv(hue: f32) -> Color {
     Color::from_hsv(hue % 1.0, 0.95, 1.0)
 }
 
+#[inline]
+fn stem_focus(f: &crate::reaction::MusicalFeatures) -> (f32, f32) {
+    if f.guitar_dom + f.drum_dom > 0.05 {
+        (0.48 + 0.78 * f.guitar_dom, 0.48 + 0.78 * f.drum_dom)
+    } else {
+        (1.0, 1.0)
+    }
+}
+
 pub struct MusicRenderer {
     pub config: VisualizerConfig,
     bass_history: Vec<f32>,
@@ -706,14 +715,12 @@ impl MusicRenderer {
         let peaks = analyzer.peaks();
         let f = analyzer.features;
         let beat = analyzer.beat_detected || f.beat_hit;
-        let primary_beat = f.beat.max(f.kick);
-        let guitar = f.guitar;
+        let (g_focus, d_focus) = stem_focus(&f);
+        let primary_beat = f.beat.max(f.kick).max(f.drums * d_focus).clamp(0.0, 1.0);
+        let guitar = (f.guitar * g_focus).clamp(0.0, 1.0);
         let vocal = f.vocal;
-        self.advance_colors(
-            dt,
-            beat,
-            (primary_beat * 0.72 + analyzer.bass * 0.45).min(1.0),
-        );
+        let wave_drive = (primary_beat * 0.65 + guitar * 0.58 + analyzer.bass * 0.30).clamp(0.0, 1.0);
+        self.advance_colors(dt, beat, wave_drive);
 
         // Map the 16 frequency bands to 10 keyboard column bands
         let map_band = |col: usize| -> usize {
@@ -731,13 +738,18 @@ impl MusicRenderer {
                     let level = levels[band.min(AUDIO_BANDS - 1)];
                     let peak = peaks[band.min(AUDIO_BANDS - 1)];
                     let center_x = 1.0 - (((key.rect.center_x() - 295.0) / 260.0).abs()).min(1.0);
-                    // Beat drives bass columns hard; guitar lifts harmonic mid/upper-mid; vocal crowns upper center only when significant.
+                    // Drums drive bass columns when percussion leads; guitar lifts harmonic mid columns cleanly; vocal crowns upper center only when significant.
                     let layer_boost = match band {
-                        0..=3 => primary_beat * 0.28,
-                        4..=10 => guitar * 0.22 + vocal * center_x * 0.28,
-                        _ => vocal * center_x * 0.24,
+                        0..=3 => primary_beat * 0.30 * d_focus,
+                        4..=10 => guitar * 0.28 + vocal * center_x * 0.28,
+                        _ => f.sparkle * 0.16 * d_focus + vocal * center_x * 0.24,
                     };
-                    let height = (level * 0.92 + layer_boost).clamp(0.0, 1.0);
+                    let level_scale = match band {
+                        0..=3 => 0.78 + 0.24 * d_focus,
+                        4..=10 => 0.78 + 0.24 * g_focus,
+                        _ => 0.90,
+                    };
+                    let height = (level * level_scale + layer_boost).clamp(0.0, 1.0);
 
                     let stage_ratio = (key.stage as f32) / 5.0;
                     let peak_ratio = (peak * 5.0).round() / 5.0;
@@ -772,9 +784,11 @@ impl MusicRenderer {
             }
 
             VisualizerStyle::Pulse => {
-                // Tier 1 Beat dominates radial slam; guitar maintains harmonic core halo;
+                // Drums slam radial core cleanly while dominant guitar sustains an expressive harmonic wave even without kicks;
                 // significant vocals ignite the pure inner jewel.
-                let energy = (0.04 + 0.88 * primary_beat.powf(1.05) + 0.22 * guitar + 0.16 * vocal)
+                let energy = (0.04
+                    + (0.86 * primary_beat.powf(1.05) + 0.38 * guitar).clamp(0.0, 0.96)
+                    + 0.16 * vocal)
                     .clamp(0.0, 1.0);
                 for key in KEYS {
                     if key.hw_idx >= TOTAL_LEDS {
@@ -1066,8 +1080,9 @@ impl MusicRenderer {
         map_band: impl Fn(usize) -> usize,
     ) {
         let f = &analyzer.features;
-        let beat = f.beat.max(f.kick);
-        let guitar = f.guitar;
+        let (g_focus, d_focus) = stem_focus(f);
+        let beat = f.beat.max(f.kick).max(f.drums * d_focus).clamp(0.0, 1.0);
+        let guitar = (f.guitar * g_focus).clamp(0.0, 1.0);
         let vocal = f.vocal;
         let snap = f.snap;
         let sparkle = f.sparkle;
@@ -1144,6 +1159,7 @@ impl MusicRenderer {
         map_band: impl Fn(usize) -> usize,
     ) {
         let f = &analyzer.features;
+        let (g_focus, d_focus) = stem_focus(f);
         let kick_rise = f.beat_hit || f.kick_hit || analyzer.beat_detected;
         let guitar_rise = f.guitar_hit;
         let snap_rise = f.snap_hit;
@@ -1155,7 +1171,7 @@ impl MusicRenderer {
             let cx = if f.bar_phase < 0.5 { 10.0 } else { 19.0 }
                 + (self.next_rand() - 0.5) * 4.0;
             let cy = 5.5 + (self.next_rand() - 0.5) * 2.5;
-            let amp = 0.95 + 0.95 * f.beat.max(f.kick);
+            let amp = 0.85 + 1.05 * f.beat.max(f.kick).max(f.drums) * d_focus;
             for y in 1..TANK_H - 1 {
                 for x in 1..TANK_W - 1 {
                     let d2 = (x as f32 - cx).powi(2) + (y as f32 - cy).powi(2);
@@ -1167,12 +1183,13 @@ impl MusicRenderer {
         }
 
         // Guitar plucks inject harmonic dipole droplets; sustained chords maintain standing shimmer.
+        let guitar_scaled = (f.guitar * g_focus).clamp(0.0, 1.0);
         if guitar_rise {
             let x = 5 + (self.next_rand() * (TANK_W - 10) as f32) as usize;
             let y = 2 + (self.next_rand() * (TANK_H - 4) as f32) as usize;
-            self.tank_curr[idx(x, y)] += 0.65 + 0.6 * f.guitar;
-        } else if f.guitar > 0.16 {
-            let osc = (self.total_time * 9.0).sin() * f.guitar * 0.24;
+            self.tank_curr[idx(x, y)] += 0.65 + 0.6 * guitar_scaled;
+        } else if guitar_scaled > 0.16 {
+            let osc = (self.total_time * 9.0).sin() * guitar_scaled * 0.28;
             self.tank_curr[idx(8, 6)] += osc;
             self.tank_curr[idx(21, 5)] -= osc;
         }
@@ -1272,8 +1289,9 @@ impl MusicRenderer {
         map_band: impl Fn(usize) -> usize,
     ) {
         let f = &analyzer.features;
-        let beat = f.beat.max(f.kick);
-        let guitar = f.guitar;
+        let (g_focus, d_focus) = stem_focus(f);
+        let beat = f.beat.max(f.kick).max(f.drums * d_focus).clamp(0.0, 1.0);
+        let guitar = (f.guitar * g_focus).clamp(0.0, 1.0);
         let vocal = f.vocal;
         self.aurora_phase += dt * (0.32 + 2.4 * guitar + 1.4 * beat);
         self.aurora_surge = (self.aurora_surge * (-dt * 5.0).exp()).max(beat);
@@ -1332,13 +1350,15 @@ impl MusicRenderer {
         map_band: impl Fn(usize) -> usize,
     ) {
         let f = &analyzer.features;
-        let beat = f.beat.max(f.kick);
+        let (g_focus, d_focus) = stem_focus(f);
+        let beat = f.beat.max(f.kick).max(f.drums * d_focus).clamp(0.0, 1.0);
+        let guitar = (f.guitar * g_focus).clamp(0.0, 1.0);
         let decay = (-dt * (12.0 - 4.0 * f.snap)).exp();
         for p in &mut self.phosphor {
             *p *= decay;
         }
-        let silent_gate = (beat * 3.0 + f.guitar * 2.5 + f.vocal * 2.0 + f.rms * 2.0).clamp(0.0, 1.0);
-        let amp = (0.14 + 0.36 * beat.max(f.guitar).max(f.rms)).clamp(0.1, 0.52);
+        let silent_gate = (beat * 3.0 + guitar * 2.5 + f.vocal * 2.0 + f.rms * 2.0).clamp(0.0, 1.0);
+        let amp = (0.14 + 0.36 * beat.max(guitar).max(f.rms)).clamp(0.1, 0.52);
         let beam_w = 0.13 + 0.14 * beat + 0.06 * f.snap;
 
         for key in KEYS {
@@ -1389,8 +1409,10 @@ impl MusicRenderer {
         map_band: impl Fn(usize) -> usize,
     ) {
         let f = &analyzer.features;
-        let beat = f.beat.max(f.kick);
-        let drive = (0.45 * beat + 0.35 * f.guitar + 0.2 * f.vocal)
+        let (g_focus, d_focus) = stem_focus(f);
+        let beat = f.beat.max(f.kick).max(f.drums * d_focus).clamp(0.0, 1.0);
+        let guitar = (f.guitar * g_focus).clamp(0.0, 1.0);
+        let drive = (0.45 * beat + 0.38 * guitar + 0.2 * f.vocal)
             .max(analyzer.energy * 0.5)
             .clamp(0.0, 1.0);
 
@@ -1518,8 +1540,10 @@ impl MusicRenderer {
         map_band: impl Fn(usize) -> usize,
     ) {
         let f = &analyzer.features;
-        let beat = f.beat.max(f.kick);
-        let energy = (0.45 * beat + 0.35 * f.guitar + 0.20 * f.vocal)
+        let (g_focus, d_focus) = stem_focus(f);
+        let beat = f.beat.max(f.kick).max(f.drums * d_focus).clamp(0.0, 1.0);
+        let guitar = (f.guitar * g_focus).clamp(0.0, 1.0);
+        let energy = (0.45 * beat + 0.35 * guitar + 0.20 * f.vocal)
             .max(analyzer.energy * 0.5)
             .clamp(0.0, 1.0);
 

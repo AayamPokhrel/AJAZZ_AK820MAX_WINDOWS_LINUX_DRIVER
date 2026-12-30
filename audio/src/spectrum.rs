@@ -575,7 +575,10 @@ impl SpectrumAnalyzer {
         );
         let guitar = (peak_in(3..10) * (0.3 + 0.7 * tonality) * silence).clamp(0.0, 1.0);
         let vocal = (peak_in(5..10) * tonality * silence).clamp(0.0, 1.0);
+        let drums = kick.max(snap * 0.92).max(sparkle * 0.65).clamp(0.0, 1.0);
         let beat = kick.max(0.2 * beat_pulse * conf * silence).clamp(0.0, 1.0);
+        let stem_tot = guitar + drums + 1e-4;
+        let active = if guitar + drums > 0.08 { silence } else { 0.0 };
         self.features.bands = self.dynamics.bands;
         self.features.bass = self.bass;
         self.features.mids = peak_in(4..9);
@@ -584,8 +587,11 @@ impl SpectrumAnalyzer {
         self.features.snap = snap;
         self.features.sparkle = sparkle;
         self.features.beat = beat;
+        self.features.drums = drums;
         self.features.guitar = guitar;
         self.features.vocal = vocal;
+        self.features.guitar_dom = (guitar / stem_tot) * active;
+        self.features.drum_dom = (drums / stem_tot) * active;
         self.features.kick_hit = self.beat_detected;
         self.features.snap_hit = self.beat_detected && peak_in(8..12) > 0.55;
         self.features.sparkle_hit = peak_in(12..16) > 0.72 && flux_inst > 0.55;

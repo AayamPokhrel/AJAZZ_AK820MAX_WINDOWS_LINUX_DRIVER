@@ -43,13 +43,15 @@ install:
 
 install-pkg:
 	install -d "$(BINDIR)" "$(UDEVDIR)" "$(UNITDIR)" "$(SHARE)/applications" \
-		"$(SHARE)/icons/hicolor/scalable/apps" "$(SHARE)/licenses/ajazz-ak820-max"
+		"$(SHARE)/icons/hicolor/scalable/apps" "$(SHARE)/licenses/ajazz-ak820-max" \
+		"$(SHARE)/gnome-shell/extensions/ak820-visualizer@ajazz-linux.org"
 	for bin in ak820-gui ak820ctl ak820d; do \
 		install -m755 "$(CARGO_TARGET_DIR)/release/$$bin" "$(BINDIR)/$$bin" || exit 1; \
 	done
 	install -m644 nix/70-ajazz-ak820.rules "$(UDEVDIR)/70-ajazz-ak820.rules"
 	install -m644 nix/ak820d.service "$(UNITDIR)/ak820d.service"
 	install -m644 assets/ajazz-ak820-max.desktop "$(SHARE)/applications/ajazz-ak820-max.desktop"
+	install -m644 gnome-extension/ak820-visualizer@ajazz-linux.org/metadata.json gnome-extension/ak820-visualizer@ajazz-linux.org/extension.js gnome-extension/ak820-visualizer@ajazz-linux.org/stylesheet.css "$(SHARE)/gnome-shell/extensions/ak820-visualizer@ajazz-linux.org/"
 	install -m644 assets/icons/ajazz-ak820-max.svg "$(SHARE)/icons/hicolor/scalable/apps/ajazz-ak820-max.svg"
 	for size in 48x48 64x64 128x128 256x256 512x512; do \
 		install -Dm644 "assets/icons/hicolor/$$size/apps/ajazz-ak820-max.png" \
@@ -90,6 +92,7 @@ package-universal: build
 	cp -r nix/* "$(DISTDIR)/$(UNIV_NAME)/nix/"
 	install -m644 assets/ajazz-ak820-max.desktop "$(DISTDIR)/$(UNIV_NAME)/assets/ajazz-ak820-max.desktop"
 	cp -r assets/icons "$(DISTDIR)/$(UNIV_NAME)/assets/"
+	cp -r gnome-extension "$(DISTDIR)/$(UNIV_NAME)/"
 	install -m644 README.md LICENSE-MIT LICENSE-APACHE "$(DISTDIR)/$(UNIV_NAME)/"
 	tar -C "$(DISTDIR)" -czf "$(DISTDIR)/$(UNIV_NAME).tar.gz" "$(UNIV_NAME)"
 	rm -rf "$(DISTDIR)/$(UNIV_NAME)"

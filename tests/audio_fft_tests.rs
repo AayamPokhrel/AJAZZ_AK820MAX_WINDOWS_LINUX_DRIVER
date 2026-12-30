@@ -151,3 +151,51 @@ fn ripple_tank_and_synapse_evolve_smoothly_across_frame_rates() {
         assert_ne!(frame_a, frame_b, "{style:?} froze over time");
     }
 }
+
+#[test]
+fn smart_dominance_shapes_visualizer_contrast() {
+    use ajazz_audio::{MusicRenderer, ReactionAnalyzer, VisualizerStyle};
+    let rate = 48000u32;
+
+    // 1. Solo guitar-dominant signal should keep Pulse luminous without needing kick hits
+    let mut g_reaction = ReactionAnalyzer::new(rate, 1.2, 0.04);
+    let mut g_spec = SpectrumAnalyzer::new(rate, 1.2);
+    let mut pulse = MusicRenderer::new(VisualizerStyle::Pulse, None);
+    let solo: Vec<f32> = (0..FFT_SIZE * 4)
+        .map(|i| {
+            let t = i as f32 / rate as f32;
+            0.22 * ((2.0 * std::f32::consts::PI * 220.0 * t).sin()
+                + 0.55 * (2.0 * std::f32::consts::PI * 440.0 * t).sin())
+        })
+        .collect();
+    let f_guitar = g_reaction.process_features(&solo);
+    assert!(f_guitar.guitar_dom > f_guitar.drum_dom);
+    g_spec.sync_features(f_guitar);
+    g_spec.update_with_dt(&solo[solo.len() - FFT_SIZE..], 0.016);
+    let pulse_guitar_frame = pulse.render(&g_spec, 0.016);
+    let lit_guitar = pulse_guitar_frame
+        .iter()
+        .filter(|c| c.r.max(c.g).max(c.b) > 20)
+        .count();
+    assert!(
+        lit_guitar >= 10,
+        "Pulse should bloom during guitar-only passage, only {lit_guitar} keys lit"
+    );
+
+    // 2. Drum-dominant impact flips dominance and emphasizes low/high slam energy cleanly
+    let mut d_reaction = ReactionAnalyzer::new(rate, 1.2, 0.04);
+    let mut d_spec = SpectrumAnalyzer::new(rate, 1.2);
+    let drums: Vec<f32> = (0..FFT_SIZE * 2)
+        .map(|i| {
+            let t = i as f32 / rate as f32;
+            0.85 * (-t * 24.0).exp() * (2.0 * std::f32::consts::PI * 78.0 * t).sin()
+        })
+        .collect();
+    let f_drums = d_reaction.process_features(&drums);
+    assert!(f_drums.drum_dom > f_drums.guitar_dom, "f_drums={f_drums:?}");
+    d_spec.sync_features(f_drums);
+    d_spec.update_with_dt(&drums[drums.len() - FFT_SIZE..], 0.016);
+    let mut spectrum = MusicRenderer::new(VisualizerStyle::Spectrum, None);
+    let spec_drums = spectrum.render(&d_spec, 0.016);
+    assert!(spec_drums.iter().any(|c| c.r.max(c.g).max(c.b) > 90));
+}

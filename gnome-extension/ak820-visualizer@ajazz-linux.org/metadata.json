@@ -1,0 +1,7 @@
+{
+  "uuid": "ak820-visualizer@ajazz-linux.org",
+  "name": "AK820 Keyboard Visualizer",
+  "description": "Draws a full-width, audio-reactive RGB lighting field in the GNOME top panel from ak820d.",
+  "version": 2,
+  "shell-version": ["45", "46", "47", "48", "49", "50", "51"]
+}

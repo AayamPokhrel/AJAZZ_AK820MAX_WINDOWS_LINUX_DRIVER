@@ -451,15 +451,16 @@ async fn main() -> anyhow::Result<()> {
 
             let mut last_instant = Instant::now();
             let mut last_meter_print = Instant::now();
+            let mut fft_pcm = Vec::with_capacity(FFT_SIZE);
 
             loop {
                 let start = Instant::now();
                 let dt = last_instant.elapsed().as_secs_f32().max(0.001);
                 last_instant = start;
 
-                let pcm = capture.read_latest(FFT_SIZE);
-                if !pcm.is_empty() {
-                    analyzer.update_with_dt(&pcm, dt);
+                capture.read_latest_into(FFT_SIZE, &mut fft_pcm);
+                if !fft_pcm.is_empty() {
+                    analyzer.update_with_dt(&fft_pcm, dt);
                 }
 
                 let frame = renderer.render(&analyzer, dt);

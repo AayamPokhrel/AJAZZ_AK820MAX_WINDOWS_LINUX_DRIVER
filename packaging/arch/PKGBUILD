@@ -48,6 +48,9 @@ package() {
 
     # Install desktop entry
     install -Dm644 assets/ajazz-ak820-max.desktop "$pkgdir/usr/share/applications/ajazz-ak820-max.desktop"
+    install -Dm644 gnome-extension/ak820-visualizer@ajazz-linux.org/metadata.json "$pkgdir/usr/share/gnome-shell/extensions/ak820-visualizer@ajazz-linux.org/metadata.json"
+    install -Dm644 gnome-extension/ak820-visualizer@ajazz-linux.org/extension.js "$pkgdir/usr/share/gnome-shell/extensions/ak820-visualizer@ajazz-linux.org/extension.js"
+    install -Dm644 gnome-extension/ak820-visualizer@ajazz-linux.org/stylesheet.css "$pkgdir/usr/share/gnome-shell/extensions/ak820-visualizer@ajazz-linux.org/stylesheet.css"
 
     # Install icons
     install -Dm644 assets/icons/ajazz-ak820-max.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/ajazz-ak820-max.svg"

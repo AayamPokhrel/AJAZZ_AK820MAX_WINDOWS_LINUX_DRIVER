@@ -180,6 +180,26 @@ systemctl --user daemon-reload
 systemctl --user enable --now ak820d.service
 ```
 
+The package also installs **AK820 Keyboard Visualizer** for GNOME Shell. On a
+first install with an active user session, the installer enables it once and
+records that choice so upgrades do not re-enable it after you turn it off.
+If GNOME Shell was already running during installation, the extension becomes
+available after the next GNOME session starts. Use **GNOME Extensions** to
+change its enabled state. The extension reads the existing `ak820d` Unix socket
+and never opens the keyboard device.
+
+Flatpak cannot install or enable a host GNOME Shell extension from inside its
+sandbox. For a Flatpak build, install the extension on the host with:
+
+```bash
+gnome-extensions pack --out-dir /tmp gnome-extension/ak820-visualizer@ajazz-linux.org
+gnome-extensions install /tmp/ak820-visualizer@ajazz-linux.org.shell-extension.zip
+gnome-extensions enable ak820-visualizer@ajazz-linux.org
+```
+
+An active GNOME session may need to be restarted before it discovers a newly
+installed extension.
+
 To uninstall cleanly:
 
 ```bash

@@ -9,7 +9,7 @@ Icon=ajazz-ak820-max
 Terminal=false
 StartupNotify=true
 StartupWMClass=ak820-gui
-Categories=Settings;HardwareSettings;Utility;AudioVideo;
+Categories=Settings;HardwareSettings;
 Keywords=ajazz;ak820;keyboard;rgb;lighting;audio;visualizer;
 Actions=LaunchMusic;LaunchEffects;
 

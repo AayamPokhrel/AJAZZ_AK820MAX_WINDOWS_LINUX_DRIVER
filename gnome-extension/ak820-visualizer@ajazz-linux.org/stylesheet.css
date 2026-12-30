@@ -1,0 +1,19 @@
+#panel.ak820-panel-active {
+    background-color: transparent !important;
+    background-image: none !important;
+    box-shadow: none !important;
+}
+
+#panel.ak820-panel-active .panel-button,
+#panel.ak820-panel-active .panel-button .clock {
+    color: #ffffff;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.78);
+}
+
+#panel.ak820-panel-active .panel-button#panelActivities .workspace-dot {
+    background-color: #ffffff;
+}
+
+.ak820-status-label {
+    font-weight: 600;
+}

@@ -42,17 +42,49 @@ pub struct DeviceStatus {
     pub raw: Vec<u8>,
 }
 
+pub const BYCOMBO_WIRED_PACKET_LEN: usize = 520;
+pub const BYCOMBO_RGB_PAYLOAD_LEN: usize = 14;
+pub const BYCOMBO_RGB_PACKET_COUNT: usize =
+    (TOTAL_LEDS * 3 + BYCOMBO_RGB_PAYLOAD_LEN - 1) / BYCOMBO_RGB_PAYLOAD_LEN;
+
 // -----------------------------------------------------------------------------
 // Shinetek Framing
 // -----------------------------------------------------------------------------
 
-pub fn build_shinetek_packet(cmd: u8, payload: &[u8]) -> Vec<u8> {
-    let mut pkt = vec![0u8; SHINETEK_PACKET_LEN];
+pub fn write_shinetek_packet(pkt: &mut [u8; SHINETEK_PACKET_LEN], cmd: u8, payload: &[u8]) {
+    pkt.fill(0);
     pkt[0..4].copy_from_slice(SHINETEK_MAGIC);
     pkt[4] = cmd;
     let len = payload.len().min(SHINETEK_PACKET_LEN - 5);
     pkt[5..5 + len].copy_from_slice(&payload[..len]);
-    pkt
+}
+
+pub fn build_shinetek_packet(cmd: u8, payload: &[u8]) -> Vec<u8> {
+    let mut pkt = [0u8; SHINETEK_PACKET_LEN];
+    write_shinetek_packet(&mut pkt, cmd, payload);
+    pkt.to_vec()
+}
+
+pub fn encode_rgb_buffer(matrix: &[Color; TOTAL_LEDS]) -> [u8; TOTAL_LEDS * 3] {
+    let mut buffer = [0u8; TOTAL_LEDS * 3];
+    for (i, col) in matrix.iter().enumerate() {
+        buffer[i * 3] = col.r;
+        buffer[i * 3 + 1] = col.g;
+        buffer[i * 3 + 2] = col.b;
+    }
+    buffer
+}
+
+pub fn write_shinetek_rgb_chunk(
+    pkt: &mut [u8; SHINETEK_PACKET_LEN],
+    rgb: &[u8; TOTAL_LEDS * 3],
+    base_chunk: u8,
+    chunk_idx: usize,
+) {
+    let chunk_cmd = base_chunk + chunk_idx as u8;
+    let start = chunk_idx * CHUNK_DATA_LEN;
+    let end = (start + CHUNK_DATA_LEN).min(rgb.len());
+    write_shinetek_packet(pkt, chunk_cmd, &rgb[start..end]);
 }
 
 pub fn shinetek_light_packet(settings: &EffectSettings) -> Vec<u8> {
@@ -94,19 +126,12 @@ pub fn parse_shinetek_status(resp: &[u8]) -> Option<DeviceStatus> {
 }
 
 pub fn shinetek_rgb_chunks(matrix: &[Color; TOTAL_LEDS], base_chunk: u8) -> Vec<Vec<u8>> {
-    let mut buffer = [0u8; TOTAL_LEDS * 3];
-    for (i, col) in matrix.iter().enumerate() {
-        buffer[i * 3] = col.r;
-        buffer[i * 3 + 1] = col.g;
-        buffer[i * 3 + 2] = col.b;
-    }
-
+    let buffer = encode_rgb_buffer(matrix);
+    let mut pkt = [0u8; SHINETEK_PACKET_LEN];
     let mut chunks = Vec::with_capacity(CHUNK_COUNT);
     for i in 0..CHUNK_COUNT {
-        let chunk_cmd = base_chunk + i as u8;
-        let start = i * CHUNK_DATA_LEN;
-        let end = (start + CHUNK_DATA_LEN).min(buffer.len());
-        chunks.push(build_shinetek_packet(chunk_cmd, &buffer[start..end]));
+        write_shinetek_rgb_chunk(&mut pkt, &buffer, base_chunk, i);
+        chunks.push(pkt.to_vec());
     }
     chunks
 }
@@ -115,43 +140,52 @@ pub fn shinetek_rgb_chunks(matrix: &[Color; TOTAL_LEDS], base_chunk: u8) -> Vec<
 // BY-COMBO Framing (Wireless 2.4G & Wired)
 // -----------------------------------------------------------------------------
 
-pub fn build_bycombo_packet(report_id: u8, cmd: u8, seq: u8, payload: &[u8]) -> Vec<u8> {
-    let mut pkt = vec![0u8; BYCOMBO_PACKET_LEN];
+pub fn write_bycombo_packet(
+    pkt: &mut [u8; BYCOMBO_PACKET_LEN],
+    report_id: u8,
+    cmd: u8,
+    seq: u8,
+    payload: &[u8],
+) {
+    pkt.fill(0);
     pkt[0] = report_id;
     pkt[1] = 0x15;
     pkt[2] = cmd;
     pkt[3] = seq;
 
-    let copy_len = payload.len().min(14);
+    let copy_len = payload.len().min(BYCOMBO_RGB_PAYLOAD_LEN);
     pkt[4..4 + copy_len].copy_from_slice(&payload[..copy_len]);
 
     // Checksum: modulo 256 sum of bytes 0..18
     let checksum: u8 = pkt[0..19].iter().fold(0u8, |acc, &b| acc.wrapping_add(b));
     pkt[19] = checksum;
-    pkt
+}
+
+pub fn build_bycombo_packet(report_id: u8, cmd: u8, seq: u8, payload: &[u8]) -> Vec<u8> {
+    let mut pkt = [0u8; BYCOMBO_PACKET_LEN];
+    write_bycombo_packet(&mut pkt, report_id, cmd, seq, payload);
+    pkt.to_vec()
+}
+
+pub fn write_bycombo_rgb_packet(
+    pkt: &mut [u8; BYCOMBO_PACKET_LEN],
+    rgb: &[u8; TOTAL_LEDS * 3],
+    cmd: u8,
+    seq: usize,
+) {
+    let start = seq * BYCOMBO_RGB_PAYLOAD_LEN;
+    let end = (start + BYCOMBO_RGB_PAYLOAD_LEN).min(rgb.len());
+    write_bycombo_packet(pkt, BYCOMBO_REPORT_ID_OUT, cmd, seq as u8, &rgb[start..end]);
 }
 
 pub fn bycombo_rgb_packets(matrix: &[Color; TOTAL_LEDS], cmd: u8) -> Vec<Vec<u8>> {
-    let mut buffer = [0u8; TOTAL_LEDS * 3];
-    for (i, col) in matrix.iter().enumerate() {
-        buffer[i * 3] = col.r;
-        buffer[i * 3 + 1] = col.g;
-        buffer[i * 3 + 2] = col.b;
-    }
+    let buffer = encode_rgb_buffer(matrix);
+    let mut pkt = [0u8; BYCOMBO_PACKET_LEN];
+    let mut packets = Vec::with_capacity(BYCOMBO_RGB_PACKET_COUNT);
 
-    let payload_per_packet = 14;
-    let packet_count = (buffer.len() + payload_per_packet - 1) / payload_per_packet;
-    let mut packets = Vec::with_capacity(packet_count);
-
-    for seq in 0..packet_count {
-        let start = seq * payload_per_packet;
-        let end = (start + payload_per_packet).min(buffer.len());
-        packets.push(build_bycombo_packet(
-            BYCOMBO_REPORT_ID_OUT,
-            cmd,
-            seq as u8,
-            &buffer[start..end],
-        ));
+    for seq in 0..BYCOMBO_RGB_PACKET_COUNT {
+        write_bycombo_rgb_packet(&mut pkt, &buffer, cmd, seq);
+        packets.push(pkt.to_vec());
     }
 
     packets
@@ -267,10 +301,11 @@ pub fn bycombo_wireless_lighting_packet(settings: &EffectSettings) -> Vec<u8> {
     )
 }
 
-/// Build full Report ID 6 live music frame packet (520 bytes) for BY-COMBO Wired mode
-/// 1:1 vendor implementation from CDevG5KB::SendMusicData (CMD 0x08, len 0x017A / 378 bytes)
-pub fn bycombo_wired_live_music_packet(matrix: &[Color; TOTAL_LEDS]) -> Vec<u8> {
-    let mut pkt = vec![0u8; 520];
+/// Populate a 520-byte Report ID 6 live music frame packet in-place without allocating.
+pub fn write_bycombo_wired_live_music_packet(
+    pkt: &mut [u8; BYCOMBO_WIRED_PACKET_LEN],
+    matrix: &[Color; TOTAL_LEDS],
+) {
     pkt[0] = 0x06; // Report ID 6
     pkt[1] = 0x08; // cmd = 0x08 (SendMusicData)
     pkt[2] = 0x01; // nOper = 1 (Write)
@@ -287,8 +322,15 @@ pub fn bycombo_wired_live_music_packet(matrix: &[Color; TOTAL_LEDS]) -> Vec<u8> 
         pkt[off + 1] = c.g;
         pkt[off + 2] = c.b;
     }
+    pkt[8 + TOTAL_LEDS * 3..].fill(0);
+}
 
-    pkt
+/// Build full Report ID 6 live music frame packet (520 bytes) for BY-COMBO Wired mode
+/// 1:1 vendor implementation from CDevG5KB::SendMusicData (CMD 0x08, len 0x017A / 378 bytes)
+pub fn bycombo_wired_live_music_packet(matrix: &[Color; TOTAL_LEDS]) -> Vec<u8> {
+    let mut pkt = [0u8; BYCOMBO_WIRED_PACKET_LEN];
+    write_bycombo_wired_live_music_packet(&mut pkt, matrix);
+    pkt.to_vec()
 }
 
 /// Request matrix RGB dump via Report ID 6 GetLedRgbTab

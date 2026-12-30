@@ -37,8 +37,11 @@ pub struct MusicalFeatures {
     pub sparkle: f32,
     // Hierarchy layers: Tier 1 Beat (dominant), Tier 2 Guitar/Harmonic, Tier 3 Gated Vocal.
     pub beat: f32,
+    pub drums: f32,
     pub guitar: f32,
     pub vocal: f32,
+    pub guitar_dom: f32,
+    pub drum_dom: f32,
     // Exact one-shot transient triggers latched per `process_features` call
     // (eliminates brittle threshold-delta edge guessing across frame rates).
     pub kick_hit: bool,
@@ -85,8 +88,11 @@ impl Default for MusicalFeatures {
             snap: 0.0,
             sparkle: 0.0,
             beat: 0.0,
+            drums: 0.0,
             guitar: 0.0,
             vocal: 0.0,
+            guitar_dom: 0.0,
+            drum_dom: 0.0,
             kick_hit: false,
             snap_hit: false,
             sparkle_hit: false,
@@ -838,6 +844,10 @@ pub struct ReactionAnalyzer {
     vocal_env: f32,
     guitar_env: f32,
     beat_env: f32,
+    drum_env: f32,
+    guitar_dom_ema: f32,
+    drum_dom_ema: f32,
+    slow_mag: Vec<f32>,
     warmup_hops: u8,
     long_ring: Vec<f32>,
     chroma_fft: Arc<dyn RealToComplex<f32>>,
@@ -914,6 +924,7 @@ impl ReactionAnalyzer {
             bins,
             bin_freqs,
             power_buf: vec![0.; n / 2 + 1],
+            slow_mag: vec![0.; n / 2 + 1],
             filled: n - hop,
             hop,
             dt: hop as f32 / rate as f32,
@@ -932,6 +943,9 @@ impl ReactionAnalyzer {
             vocal_env: 0.0,
             guitar_env: 0.0,
             beat_env: 0.0,
+            drum_env: 0.0,
+            guitar_dom_ema: 0.0,
+            drum_dom_ema: 0.0,
             warmup_hops: 0,
             long_ring: vec![0.; CHROMA_FFT_SIZE],
             chroma_fft,
@@ -966,10 +980,14 @@ impl ReactionAnalyzer {
         self.prev_log_raw.fill(0.);
         self.prev_max_log.fill(0.);
         self.harm_ema.fill(0.);
+        self.slow_mag.fill(0.);
         self.vocal_conf = 0.0;
         self.vocal_env = 0.0;
         self.guitar_env = 0.0;
         self.beat_env = 0.0;
+        self.drum_env = 0.0;
+        self.guitar_dom_ema = 0.0;
+        self.drum_dom_ema = 0.0;
         self.warmup_hops = 0;
         self.long_ring.fill(0.);
         self.chroma_smooth.fill(0.);
@@ -1020,7 +1038,10 @@ impl ReactionAnalyzer {
         self.output.snap = self.attacks[0].envelope;
         self.output.sparkle = self.attacks[1].envelope;
         self.beat_env *= (-dt / 0.095).exp();
+        self.drum_env *= (-dt / 0.092).exp();
         self.guitar_env *= d_mid;
+        self.guitar_dom_ema *= (-dt / 0.25).exp();
+        self.drum_dom_ema *= (-dt / 0.25).exp();
         self.vocal_env *= (-dt / 0.14).exp();
         self.vocal_conf *= (-dt / 0.30).exp();
 
@@ -1033,7 +1054,10 @@ impl ReactionAnalyzer {
         self.features.snap = self.output.snap;
         self.features.sparkle = self.output.sparkle;
         self.features.beat = (self.beat_env + 0.18 * pulse * conf * (self.beat_env * 2.5).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+        self.features.drums = self.drum_env;
         self.features.guitar = self.guitar_env;
+        self.features.guitar_dom = self.guitar_dom_ema;
+        self.features.drum_dom = self.drum_dom_ema;
         self.features.vocal = self.vocal_env * smoothstep(0.34, 0.64, self.vocal_conf);
         self.features.kick_hit = false;
         self.features.snap_hit = false;
@@ -1067,10 +1091,20 @@ impl ReactionAnalyzer {
         self.output.snap = self.attacks[0].envelope;
         self.output.sparkle = self.attacks[1].envelope;
         self.beat_env *= d_fast;
+        self.drum_env *= d_fast;
         self.guitar_env *= d_mid;
+        self.guitar_dom_ema *= d_mid;
+        self.drum_dom_ema *= d_mid;
         self.vocal_env *= d_mid;
         self.vocal_conf *= (-dt / 0.22).exp();
+        let slow_d = (-dt / 0.09).exp();
+        for s in &mut self.slow_mag {
+            *s *= slow_d;
+        }
         self.rms_smooth *= d_mid;
+        self.features.drums = self.drum_env;
+        self.features.guitar_dom = self.guitar_dom_ema;
+        self.features.drum_dom = self.drum_dom_ema;
         self.features.bands = self.output.bands;
         self.features.bass = self.output.bass;
         self.features.mids = self.output.mids;
@@ -1238,7 +1272,8 @@ impl ReactionAnalyzer {
             .process_with_scratch(&mut self.work, &mut self.spectrum, &mut self.scratch)
             .unwrap();
         let mut raw = [0_f32; AUDIO_BANDS];
-        // Also measure exact psychoacoustic stem powers independent of sample rate.
+        // Also measure exact psychoacoustic stem powers & causal bin HPSS in one FFT pass.
+        let mut p_all = 0.0f32;
         let mut p_sub = 0.0f32;
         let mut p_g_low = 0.0f32;
         let mut p_g_warm = 0.0f32;
@@ -1247,9 +1282,27 @@ impl ReactionAnalyzer {
         let mut p_v_body = 0.0f32;
         let mut p_v_formant = 0.0f32;
         let mut p_air = 0.0f32;
+        let mut h_bass_low = 0.0f32;
+        let mut h_g_core = 0.0f32;
+        let mut h_g_pres = 0.0f32;
+        let mut h_v_formant = 0.0f32;
+        let mut tr_sub = 0.0f32;
+        let mut tr_tom = 0.0f32;
+        let mut tr_g_mid = 0.0f32;
+        let mut tr_snare = 0.0f32;
+        let mut tr_cym = 0.0f32;
+        let mut fg_sum = 0.0f64;
+        let mut fg_lsum = 0.0f64;
+        let mut fg_cnt = 0usize;
+        let mut fsn_sum = 0.0f64;
+        let mut fsn_lsum = 0.0f64;
+        let mut fsn_cnt = 0usize;
         let mut v_bin_peak = 0.0f32;
         let mut v_bin_sum = 0.0f32;
         let mut v_bin_count = 0u32;
+
+        let a_slow_up = 1.0 - (-dt * 4.5).exp();
+        let a_slow_dn = 1.0 - (-dt * 12.0).exp();
 
         for (i, (bin, &band)) in self.spectrum.iter().zip(&self.bins).enumerate() {
             let p = bin.norm_sqr();
@@ -1258,18 +1311,45 @@ impl ReactionAnalyzer {
                 continue;
             }
             raw[band] += p;
+            p_all += p;
             let hz = self.bin_freqs[i];
-            if (35.0..125.0).contains(&hz) {
+            let m = p.sqrt();
+            let prev_s = self.slow_mag[i];
+            let a_s = if m > prev_s { a_slow_up } else { a_slow_dn };
+            let next_s = prev_s + (m - prev_s) * a_s;
+            self.slow_mag[i] = next_s;
+            let h = next_s.min(m);
+            let tr = (m - next_s).max(0.0);
+            let h2 = h * h;
+            let tr2 = tr * tr;
+
+            if (35.0..120.0).contains(&hz) {
                 p_sub += p;
+                tr_sub += tr2;
             }
-            if (115.0..250.0).contains(&hz) {
+            if (110.0..260.0).contains(&hz) {
                 p_g_low += p;
+                h_bass_low += h2;
+                tr_tom += tr2;
             }
             if (130.0..480.0).contains(&hz) {
                 p_g_warm += p;
             }
+            if (140.0..800.0).contains(&hz) {
+                let p64 = p as f64 + 1e-12;
+                fg_sum += p64;
+                fg_lsum += p64.ln();
+                fg_cnt += 1;
+            }
+            if (150.0..900.0).contains(&hz) {
+                h_g_core += h2;
+                tr_g_mid += tr2;
+            }
             if (480.0..2200.0).contains(&hz) {
                 p_g_pres += p;
+            }
+            if (900.0..2600.0).contains(&hz) {
+                h_g_pres += h2;
             }
             if (2200.0..4600.0).contains(&hz) {
                 p_g_bite += p;
@@ -1279,14 +1359,33 @@ impl ReactionAnalyzer {
             }
             if (720.0..2850.0).contains(&hz) {
                 p_v_formant += p;
+                h_v_formant += h2;
                 v_bin_peak = v_bin_peak.max(p);
                 v_bin_sum += p;
                 v_bin_count += 1;
             }
-            if (4800.0..13500.0).contains(&hz) {
+            if (1800.0..6500.0).contains(&hz) {
+                tr_snare += tr2;
+                let p64 = p as f64 + 1e-12;
+                fsn_sum += p64;
+                fsn_lsum += p64.ln();
+                fsn_cnt += 1;
+            }
+            if (4800.0..14000.0).contains(&hz) {
                 p_air += p;
+                tr_cym += tr2;
             }
         }
+        let flat_g = if fg_cnt > 0 && fg_sum > 1e-10 {
+            ((fg_lsum / fg_cnt as f64).exp() / (fg_sum / fg_cnt as f64)).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        };
+        let flat_sn = if fsn_cnt > 0 && fsn_sum > 1e-10 {
+            ((fsn_lsum / fsn_cnt as f64).exp() / (fsn_sum / fsn_cnt as f64)).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        };
         self.ceiling *= (-dt * 1.1).exp();
         for v in &mut raw {
             *v = v.sqrt();
@@ -1336,17 +1435,48 @@ impl ReactionAnalyzer {
         self.output.mids += (target - self.output.mids) * (1. - (-dt / tau).exp());
         self.output.highs = body(&self.output.bands[11..]);
 
-        // Sample-accurate 35–108 Hz Butterworth kick detection + closed-loop tempo phase gate.
-        let (kick_env, kick_nov, kick_hit) = self.kick_det.step_hop(
+        let e_all = p_all.sqrt();
+        let harm_g_mid = (0.72 * h_g_core + 0.36 * h_g_pres).sqrt();
+        let harm_bass = h_bass_low.sqrt();
+        let guitar_support = smoothstep(0.018, 0.06, harm_g_mid);
+        let harm_g = (harm_g_mid + 0.40 * harm_bass * guitar_support)
+            * (1.0 - 0.50 * smoothstep(0.38, 0.66, flat_g));
+
+        // Sample-accurate 35–108 Hz Butterworth kick detection + sub-ratio check against guitar bleed.
+        let sub_mag = p_sub.sqrt();
+        let g_low_mag = p_g_low.sqrt();
+        let air_mag = p_air.sqrt();
+        let tr_sub_m = tr_sub.sqrt();
+        let sub_frac = sub_mag / (e_all + 1e-4);
+        let kick_sub_valid = smoothstep(0.07, 0.20, sub_frac)
+            .max(smoothstep(0.45, 0.74, tr_sub_m / (tr_sub_m + harm_g_mid + 1e-4)));
+        let (raw_kick_env, kick_nov_raw, raw_kick_hit) = self.kick_det.step_hop(
             dt,
             warming,
             self.tempo.phase,
             self.tempo.confidence,
         );
+        let kick_env = (raw_kick_env * (0.20 + 0.80 * kick_sub_valid)).clamp(0.0, 1.0);
+        let kick_hit = raw_kick_hit
+            && kick_sub_valid > 0.22
+            && (sub_mag > 0.035 || sub_frac > 0.32);
+        let kick_nov = kick_nov_raw * (0.25 + 0.75 * kick_sub_valid);
         self.output.kick = kick_env;
 
-        // Vibrato-resistant SuperFlux on unclipped log-compressed FFT magnitudes.
-        let (snap_env, snap_nov, snap_hit) = self.attacks[0].process_superflux(
+        // Vibrato-resistant SuperFlux on unclipped log-compressed FFT magnitudes,
+        // gated against sparse clean-guitar string plucks while passing true percussive/pure bursts.
+        let tr_sn_m = tr_snare.sqrt();
+        let tr_g_mid_m = tr_g_mid.sqrt();
+        // Compare high-band onset transient against mid-band onset transient so an isolated
+        // high burst over a sustained tone passes on its very first leading-edge hop, while
+        // guitar string plucks (whose low-mid fundamental transients rise alongside partials)
+        // stay separated unless accompanied by broadband snare noise (`flat_sn`).
+        // Holding off `process_superflux` until `valid >= 0.16` stops a tiny window-edge sliver
+        // from consuming the hold cooldown one hop before validation passes.
+        let snap_tr_share = tr_sn_m / (tr_sn_m + tr_g_mid_m + 1e-4);
+        let snap_valid = smoothstep(0.17, 0.35, flat_sn)
+            .max(smoothstep(0.48, 0.76, snap_tr_share) * smoothstep(floor * 0.04, floor * 0.16, tr_sn_m));
+        let (raw_snap_env, raw_snap_nov, raw_snap_hit) = self.attacks[0].process_superflux(
             &log_raw[8..12],
             &self.prev_max_log[8..12],
             dt,
@@ -1355,9 +1485,18 @@ impl ReactionAnalyzer {
             1.95,
             0.048,
             0.14,
-            warming,
+            warming || snap_valid < 0.16,
         );
-        let (sparkle_env, _sparkle_nov, sparkle_hit) = self.attacks[1].process_superflux(
+        let snap_env = (raw_snap_env * (0.14 + 0.86 * snap_valid)).clamp(0.0, 1.0);
+        let snap_hit = raw_snap_hit && snap_valid > 0.22;
+        let snap_nov = raw_snap_nov * (0.20 + 0.80 * snap_valid);
+
+        let tr_cym_m = tr_cym.sqrt();
+        let air_frac = air_mag / (e_all + 1e-4);
+        let cym_tr_share = tr_cym_m / (tr_cym_m + tr_g_mid_m + 1e-4);
+        let sparkle_valid = smoothstep(0.09, 0.22, air_frac)
+            .max(smoothstep(0.45, 0.74, cym_tr_share) * smoothstep(floor * 0.04, floor * 0.16, tr_cym_m));
+        let (raw_sparkle_env, _sparkle_nov, raw_sparkle_hit) = self.attacks[1].process_superflux(
             &log_raw[12..],
             &self.prev_max_log[12..],
             dt,
@@ -1366,8 +1505,10 @@ impl ReactionAnalyzer {
             1.85,
             0.045,
             0.13,
-            warming,
+            warming || sparkle_valid < 0.16,
         );
+        let sparkle_env = (raw_sparkle_env * (0.12 + 0.88 * sparkle_valid)).clamp(0.0, 1.0);
+        let sparkle_hit = raw_sparkle_hit && sparkle_valid > 0.22;
         self.output.snap = snap_env;
         self.output.sparkle = sparkle_env;
 
@@ -1413,10 +1554,55 @@ impl ReactionAnalyzer {
         } else {
             0.0
         };
-        let perc_inst = ((self.features.flux * 0.75 + flatness * 0.35 + snap_env * 0.5)
+        // --- Stem separation: Drum percussive impact vs Harmonic Guitar vs Gated Vocals ---
+        let kick_perc = tr_sub_m * kick_sub_valid * 1.25
+            + tr_tom.sqrt()
+                * 0.65
+                * smoothstep(0.18, 0.40, flat_g)
+                * smoothstep(0.05, 0.15, tr_sub_m / (e_all + 1e-4));
+        let snare_perc = tr_sn_m * snap_valid;
+        let cym_perc = tr_cym_m * sparkle_valid;
+        let d_raw = (kick_perc * kick_perc + snare_perc * snare_perc + cym_perc * cym_perc).sqrt();
+
+        let pluck_tonal = tr_g_mid_m
+            * (1.0 - smoothstep(0.20, 0.42, flat_sn))
+            * (1.0 - smoothstep(0.35, 0.70, kick_perc / (tr_g_mid_m + 1e-4)));
+        let g_raw = harm_g + 0.32 * pluck_tonal;
+
+        let total_gd = g_raw + d_raw * 1.12 + 1e-4;
+        let g_share = (g_raw / total_gd).clamp(0.0, 1.0);
+        let d_share = ((d_raw * 1.12) / total_gd).clamp(0.0, 1.0);
+        let stem_activity = smoothstep(0.012, 0.045, g_raw + d_raw) * silence_weight;
+
+        let d_denom = (e_all * 0.56).max(ref_ceiling * 0.45).max(0.018);
+        let d_inst = ((d_raw / d_denom) * smoothstep(0.012, 0.036, d_raw) * silence_weight)
+            .clamp(0.0, 1.0);
+        let d_env_alpha = 1.0 - (-dt * if d_inst > self.drum_env { 48.0 } else { 11.0 }).exp();
+        self.drum_env += (d_inst - self.drum_env) * d_env_alpha;
+        self.features.drums = self.drum_env;
+
+        // Dominance weights combine envelope continuity with instantaneous stem balance so
+        // drum slams & grooves hold dominance across 8th-note spacing instead of flipping
+        // falsely back to guitar between every single drum strike.
+        let g_dom_num = self.guitar_env * 0.72 + g_share * 0.28;
+        let d_dom_num = (self.drum_env * 0.76 + d_inst * 0.24) * 1.15;
+        let dom_sum = (g_dom_num + d_dom_num).max(1e-4);
+        let g_dom_target = (g_dom_num / dom_sum) * stem_activity;
+        let d_dom_target = (d_dom_num / dom_sum) * stem_activity;
+        let gd_alpha = 1.0 - (-dt * if g_dom_target > self.guitar_dom_ema { 14.0 } else { 8.5 }).exp();
+        let dd_alpha = 1.0 - (-dt * if d_dom_target > self.drum_dom_ema { 24.0 } else { 9.0 }).exp();
+        self.guitar_dom_ema += (g_dom_target - self.guitar_dom_ema) * gd_alpha;
+        self.drum_dom_ema += (d_dom_target - self.drum_dom_ema) * dd_alpha;
+        self.features.guitar_dom = self.guitar_dom_ema;
+        self.features.drum_dom = self.drum_dom_ema;
+
+        let perc_inst = ((d_inst * 0.72 + self.features.flux * 0.35 + snap_env * 0.35)
             * silence_weight)
             .clamp(0.0, 1.0);
-        let harm_inst = (harm_ratio * (0.45 + 0.55 * tonality) * silence_weight).clamp(0.0, 1.0);
+        let harm_inst = ((g_share * 0.60 + harm_ratio * 0.40)
+            * (0.45 + 0.55 * tonality)
+            * silence_weight)
+            .clamp(0.0, 1.0);
         self.features.harmonic += (harm_inst - self.features.harmonic) * (1.0 - (-dt * 8.0).exp());
         self.features.percussive = perc_inst.max(self.features.percussive * (-dt / 0.12).exp());
 
@@ -1435,32 +1621,33 @@ impl ReactionAnalyzer {
 
         self.update_chroma(dt);
 
-        // --- Tier 1: Unified Primary Beat Layer (kick + locked backbeat pulse) ---
+        // --- Tier 1: Unified Primary Beat Layer (kick + locked backbeat + heavy drum slams) ---
         let dist_to_beat = beat_phase.min(1.0 - beat_phase);
         let backbeat_hit = !kick_hit
             && snap_hit
             && confidence > 0.36
             && dist_to_beat < 0.16
             && snap_env > 0.48;
-        let beat_hit = kick_hit || backbeat_hit;
+        let drum_slam_hit = !kick_hit && snap_hit && snap_valid > 0.45 && d_share > 0.60;
+        let beat_hit = kick_hit || backbeat_hit || drum_slam_hit;
+        let drum_beat_boost = self.drum_env * smoothstep(0.42, 0.72, d_share) * 0.85;
         let beat_target = if kick_hit {
-            kick_env
-        } else if backbeat_hit {
-            (0.68 * snap_env).max(kick_env)
+            kick_env.max(drum_beat_boost)
+        } else if backbeat_hit || drum_slam_hit {
+            (0.72 * snap_env).max(kick_env).max(drum_beat_boost)
         } else {
-            kick_env
+            kick_env.max(drum_beat_boost * 0.88)
         };
         self.beat_env = beat_target.max(self.beat_env * (-dt / 0.095).exp());
         let active_grid = (confidence * (rms * 5.0).clamp(0.0, 1.0)).clamp(0.0, 1.0);
         self.features.beat = (self.beat_env + 0.18 * beat_pulse * active_grid).clamp(0.0, 1.0);
 
         // --- Tier 3 (Evaluated before Guitar ducking): Strictly Gated Significant Vocal Layer ---
-        let sub_mag = p_sub.sqrt();
-        let g_low_mag = p_g_low.sqrt();
         let g_warm = p_g_warm.sqrt();
         let v_body_mag = p_v_body.sqrt();
         let v_form_mag = p_v_formant.sqrt();
-        let air_mag = p_air.sqrt();
+        let h_v_form_mag = h_v_formant.sqrt();
+        let f2_abs = 0.65 * h_v_form_mag + 0.35 * v_form_mag;
 
         let v_mean = (v_bin_sum / v_bin_count.max(1) as f32).max(1e-12);
         let v_crest = (v_bin_peak / v_mean).sqrt();
@@ -1472,23 +1659,38 @@ impl ReactionAnalyzer {
             1.5
         };
 
-        // True human vocal prominence: F2/singer's-formant clarity (720..2850 Hz) + moderate F1
-        // cutting decisively above guitar chord warmth (130..480 Hz), sub-bass, and cymbal hiss.
-        let formant_mag = 0.22 * v_body_mag + 1.05 * v_form_mag;
-        let mask_mag = 0.85 * g_warm + 0.65 * sub_mag + 0.75 * air_mag;
+        // True human vocal prominence: chest/F1 (280..720 Hz) + F2/singer's-formant (720..2850 Hz)
+        // cutting above guitar chord body (110..260 Hz), snare noise, and cymbal hiss without
+        // letting sub-bass (35..120 Hz) hide real verse vocals.
+        let formant_mag = 0.36 * v_body_mag + 0.95 * f2_abs;
+        let mask_mag = 0.85 * g_low_mag + 0.70 * air_mag + 0.50 * snare_perc + 0.22 * sub_mag;
         let prominence = formant_mag / (formant_mag + mask_mag + 1e-4);
-        let vocal_rel = ((v_form_mag * 1.15 - floor * 0.4).max(0.0) / ref_ceiling * (0.72 + 0.28 * self.gain))
+        let vocal_rel = ((v_form_mag * 1.15 - floor * 0.4).max(0.0) / ref_ceiling
+            * (0.72 + 0.28 * self.gain))
             .clamp(0.0, 1.4);
 
-        let tonal_gate = smoothstep(0.30, 0.66, tonality);
-        let crest_gate = smoothstep(1.85, 3.30, v_crest);
-        let focus_gate = smoothstep(1.75, 3.20, chroma_focus);
+        let tonal_gate = smoothstep(0.28, 0.62, tonality);
+        let crest_gate = smoothstep(1.85, 3.25, v_crest);
+        let focus_gate = smoothstep(1.70, 3.15, chroma_focus);
         let harmonic_shape = 0.68 * crest_gate + 0.32 * focus_gate;
-        let prom_gate = smoothstep(0.42, 0.70, prominence);
-        let level_gate = smoothstep(0.15, 0.38, vocal_rel);
+        let prom_gate = smoothstep(0.42, 0.68, prominence);
+        let level_gate = smoothstep(0.16, 0.40, vocal_rel);
+        // Acapella / solo vocals have F2 formants strongly outweighing fundamental body (unlike
+        // decaying high-string guitar arpeggios whose fundamental in 280..720 Hz dominates upper
+        // partials); mixed rock vocals additionally rise above heavy low-chord riff rumble.
+        let formant_over_body = v_form_mag / (v_body_mag + 1e-4);
+        let solo_vocal_path = smoothstep(0.76, 0.92, prominence)
+            * smoothstep(0.95, 1.45, formant_over_body);
+        let f1_vs_guitar = smoothstep(0.56, 0.84, v_body_mag / (g_low_mag + 0.02));
+        let mix_level_path = smoothstep(0.052, 0.115, f2_abs)
+            * f1_vs_guitar
+            * smoothstep(0.62, 0.86, formant_over_body);
+        let vocal_context_gate = solo_vocal_path.max(mix_level_path);
+
         let hard_veto = smoothstep(0.24, 0.38, tonality)
             * smoothstep(1.65, 2.30, v_crest)
-            * smoothstep(0.38, 0.50, prominence);
+            * smoothstep(0.38, 0.50, prominence)
+            * vocal_context_gate;
         let vocal_ev = (0.40 * prom_gate + 0.32 * harmonic_shape + 0.28 * tonal_gate)
             * level_gate
             * hard_veto
@@ -1507,10 +1709,9 @@ impl ReactionAnalyzer {
             0.0
         };
 
-        // --- Tier 2: Harmonic Guitar / Instrument Layer (separated from kicks & solo acapella) ---
+        // --- Tier 2: Harmonic Guitar / Instrument Layer (HPSS-isolated from drum slams & acapella) ---
         let g_pres = p_g_pres.sqrt();
         let g_bite = p_g_bite.sqrt();
-        let g_mag = 0.48 * g_warm + 0.36 * g_pres + 0.16 * g_bite;
         let g_log = |m: f32| {
             let r = ((m - floor * 0.5).max(0.0) / ref_ceiling).clamp(0.0, 2.0);
             (1.0 + 24.0 * r).ln() / 25.0f32.ln()
@@ -1532,20 +1733,19 @@ impl ReactionAnalyzer {
             0.12,
             warming || tonality < 0.28 || kick_hit,
         );
-        let guitar_hit = g_hit_raw && !kick_hit && tonality > 0.32;
-        let g_norm = ((g_mag - floor * 0.65).max(0.0) / (self.ceiling * 0.38).max(0.005)
-            * self.gain)
-            .clamp(0.0, 1.0);
-        // Reject unpitched cymbal/snare wash via tonality; gently duck during pure solo acapella
-        // (when vocal dominates without warm string root accompaniment).
-        let acapella_duck = if vocal_gate > 0.55 && g_warm < v_form_mag * 0.45 {
-            1.0 - 0.52 * vocal_gate
+        let guitar_hit = g_hit_raw && !kick_hit && !snap_hit && tonality > 0.32 && g_share > 0.42;
+        let g_denom = (ref_ceiling * 0.88).max(0.012);
+        let g_norm = ((g_raw - floor * 0.45).max(0.0) / g_denom * self.gain).clamp(0.0, 1.0);
+        // Duck cleanly during pure solo acapella and during overwhelming percussive drum slams.
+        let acapella_duck = if vocal_gate > 0.55 && harm_g_mid < f2_abs * 0.55 && g_share < 0.65 {
+            1.0 - 0.48 * vocal_gate
         } else {
             1.0
         };
-        let g_inst = (g_norm.powf(1.05) * (0.45 + 0.55 * tonality) * acapella_duck * silence_weight)
+        let drum_crush = smoothstep(0.60, 0.86, d_share);
+        let g_inst = (g_norm.powf(0.94) * (1.0 - 0.52 * drum_crush) * acapella_duck * silence_weight)
             .clamp(0.0, 1.0);
-        let g_target = (g_inst * 0.80 + g_pluck_env * 0.45 * acapella_duck).clamp(0.0, 1.0);
+        let g_target = (g_inst * 0.86 + g_pluck_env * 0.36 * g_share * acapella_duck).clamp(0.0, 1.0);
         let g_alpha =
             1.0 - (-dt * if g_target > self.guitar_env { 32.0 } else { 9.5 }).exp();
         self.guitar_env += (g_target - self.guitar_env) * g_alpha;
@@ -2084,5 +2284,123 @@ mod tests {
         let after = an_guitar.advance_clock(0.032);
         assert!(after.beat_phase != before.beat_phase);
         assert!(after.beat <= before.beat + 0.25);
+    }
+
+    #[test]
+    fn smart_reactor_separates_solo_guitar_dominant_guitar_and_drums() {
+        let rate = 48000u32;
+        let mut analyzer = ReactionAnalyzer::new(rate, 1.2, 0.04);
+
+        // Phase 1: Clean solo guitar arpeggio ONLY (no bass, no drums, no vocals)
+        let arpeggio = [196.0f32, 293.66, 392.0, 493.88, 392.0, 293.66];
+        let mut solo_pcm = vec![0.0f32; rate as usize * 3];
+        for step in 0..12 {
+            let f = arpeggio[step % arpeggio.len()];
+            let start = step * (rate as usize / 4);
+            for i in 0..(rate as usize / 2).min(solo_pcm.len() - start) {
+                let dt = i as f32 / rate as f32;
+                let env = (1.0 - (-dt * 180.0).exp()) * (-dt / 0.24).exp();
+                solo_pcm[start + i] += 0.075
+                    * env
+                    * ((TAU * f * dt).sin()
+                        + 0.48 * (TAU * 2.0 * f * dt).sin()
+                        + 0.22 * (TAU * 3.0 * f * dt).sin());
+            }
+        }
+        let mut g_sum = 0.0f32;
+        let mut gdom_sum = 0.0f32;
+        let mut ddom_sum = 0.0f32;
+        let mut max_v = 0.0f32;
+        let mut kick_hits = 0usize;
+        let mut n_chunks = 0usize;
+        for (idx, chunk) in solo_pcm.chunks(rate as usize / 60).enumerate() {
+            let f = analyzer.process_features(chunk);
+            if idx > 20 {
+                g_sum += f.guitar;
+                gdom_sum += f.guitar_dom;
+                ddom_sum += f.drum_dom;
+                max_v = max_v.max(f.vocal);
+                if f.kick_hit {
+                    kick_hits += 1;
+                }
+                n_chunks += 1;
+            }
+        }
+        assert!(
+            g_sum / n_chunks as f32 > 0.40 && kick_hits == 0 && max_v < 0.05,
+            "solo clean guitar failed: g_avg={}, kicks={kick_hits}, max_v={max_v}",
+            g_sum / n_chunks as f32
+        );
+        assert!(
+            gdom_sum > ddom_sum * 1.8,
+            "solo guitar should dominate drums: gdom={}, ddom={}",
+            gdom_sum / n_chunks as f32,
+            ddom_sum / n_chunks as f32
+        );
+
+        // Phase 2: Pure drum slams (kick + broadband snare fill, no guitar)
+        let mut drum_pcm = vec![0.0f32; rate as usize * 2];
+        let mut rng = 0x1234_5678u32;
+        for hit in 0..8 {
+            let start = hit * (rate as usize / 4);
+            let is_kick = hit % 2 == 0;
+            for i in 0..(rate as usize / 6).min(drum_pcm.len() - start) {
+                let dt = i as f32 / rate as f32;
+                rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+                let white = ((rng >> 16) as f32 / 32768.0) - 1.0;
+                drum_pcm[start + i] = if is_kick {
+                    let ph = TAU * (54.0 * dt + (90.0 / 36.0) * (1.0 - (-36.0 * dt).exp()));
+                    0.80 * (-dt * 14.0).exp() * ph.sin()
+                } else {
+                    0.55 * (-dt * 26.0).exp()
+                        * (0.65 * white
+                            + 0.35 * (TAU * 2200.0 * dt).sin()
+                            + 0.25 * (TAU * 3700.0 * dt).sin())
+                };
+            }
+        }
+        let (mut max_drm, mut dd_avg, mut gd_avg, mut cnt_d) = (0.0f32, 0.0f32, 0.0f32, 0usize);
+        for (idx, chunk) in drum_pcm.chunks(rate as usize / 60).enumerate() {
+            let f = analyzer.process_features(chunk);
+            if idx > 15 {
+                max_drm = max_drm.max(f.drums);
+                dd_avg += f.drum_dom;
+                gd_avg += f.guitar_dom;
+                cnt_d += 1;
+            }
+        }
+        assert!(
+            max_drm > 0.50 && dd_avg > gd_avg,
+            "pure drums should dominate guitar: max_drm={max_drm}, ddom={}, gdom={}",
+            dd_avg / cnt_d as f32,
+            gd_avg / cnt_d as f32
+        );
+
+        // Phase 3: Sustained Drop-C guitar chord passage returns dominance cleanly to guitar
+        let mut chord_pcm = vec![0.0f32; rate as usize * 2];
+        for (i, out) in chord_pcm.iter_mut().enumerate() {
+            let dt = i as f32 / rate as f32;
+            let env = (1.0 - (-dt * 40.0).exp()) * 0.42;
+            *out = env
+                * (0.45 * (TAU * 130.81 * dt).sin()
+                    + 0.50 * (TAU * 196.00 * dt).sin()
+                    + 0.42 * (TAU * 261.63 * dt).sin()
+                    + 0.28 * (TAU * 392.00 * dt).sin());
+        }
+        let (mut gd_chord, mut dd_chord, mut cnt_c) = (0.0f32, 0.0f32, 0usize);
+        for (idx, chunk) in chord_pcm.chunks(rate as usize / 60).enumerate() {
+            let f = analyzer.process_features(chunk);
+            if idx > 20 {
+                gd_chord += f.guitar_dom;
+                dd_chord += f.drum_dom;
+                cnt_c += 1;
+            }
+        }
+        assert!(
+            gd_chord / cnt_c as f32 > dd_chord / cnt_c as f32,
+            "sustained harmonic chords should restore guitar dominance: gdom={}, ddom={}",
+            gd_chord / cnt_c as f32,
+            dd_chord / cnt_c as f32
+        );
     }
 }

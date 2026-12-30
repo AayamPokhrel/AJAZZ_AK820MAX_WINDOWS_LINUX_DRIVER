@@ -85,6 +85,10 @@ impl Ak820App {
         let mut music_state = MusicStudioState::default();
         music_state.style =
             VisualizerStyle::from_name(&saved_cfg.music.style).unwrap_or(VisualizerStyle::Spectrum);
+        music_state.graphic = crate::views::party::GRAPHICS
+            .iter()
+            .find(|(_, name)| name.eq_ignore_ascii_case(&saved_cfg.panel_visualizer_mode))
+            .map_or(crate::views::party::Graphic::Chaos, |(g, _)| *g);
         music_state.color_mode = ColorMode::from_name(&saved_cfg.music.color_mode)
             .unwrap_or(ColorMode::Palette(ColorPalette::StockClassic));
         music_state.sensitivity = saved_cfg.music.sensitivity;
@@ -205,6 +209,9 @@ impl Ak820App {
                                 }
                             }
                             caption(ui, device_status::connection(&self.coordinator));
+                            if !compact {
+                                caption(ui, format!("Panel {}", device_status::visualizer_status()));
+                            }
                         },
                     );
                 });
@@ -562,8 +569,15 @@ impl eframe::App for Ak820App {
                         }
                     });
             });
-        let live = self.audio_worker.is_active()
-            || (self.current_tab == AppTab::Effects && self.paused_at.is_none());
+        let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        let live = !minimized
+            && (self.audio_worker.is_active()
+                || (self.current_tab == AppTab::Effects
+                    && self.paused_at.is_none()
+                    && !self
+                        .effects_state
+                        .preview
+                        .is_idle(&self.effects_state.current_settings)));
         ctx.request_repaint_after(std::time::Duration::from_millis(if live {
             16
         } else {

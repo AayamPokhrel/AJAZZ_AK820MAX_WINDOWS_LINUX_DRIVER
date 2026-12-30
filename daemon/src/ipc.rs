@@ -66,6 +66,12 @@ pub enum DaemonRequest {
         morph_speed: Option<f32>,
     },
     GetMusicFrame,
+    GetLightingState,
+    VisualizerClient {
+        enabled: bool,
+    },
+    SetVisualizerMode { mode: String },
+    SetVisualizerEnabled { enabled: bool },
     StopMusic,
     ShuffleMusicZones,
     RerollMusicMosaic,
@@ -99,10 +105,33 @@ pub enum DaemonResponse {
         beat: bool,
         dynamics: ajazz_audio::spectrum::Dynamics,
     },
-    Ok { message: String },
+    LightingState {
+        version: u8,
+        category: String,
+        effect: String,
+        visualizer: String,
+        enabled: bool,
+        colors: Vec<ajazz_rgb::color::Color>,
+        #[serde(default)]
+        audio_levels: Vec<f32>,
+        intensity: f32,
+        beat: bool,
+        client_enabled: bool,
+        #[serde(default = "default_panel_enabled")]
+        panel_enabled: bool,
+    },
+    Ok {
+        message: String,
+    },
     Pong,
     Status(DeviceStatus),
     Devices(Vec<DiscoveredDevice>),
     Config(ajazz_rgb::storage::PersistentConfig),
-    Error { message: String },
+    Error {
+        message: String,
+    },
+}
+
+fn default_panel_enabled() -> bool {
+    true
 }

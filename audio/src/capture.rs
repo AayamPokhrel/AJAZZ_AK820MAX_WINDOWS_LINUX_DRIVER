@@ -10,7 +10,7 @@ use libpulse_simple_binding::Simple;
 use serde::{Deserialize, Serialize};
 #[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 #[cfg(target_os = "linux")]
 use std::thread::{self, JoinHandle};
@@ -73,11 +73,20 @@ pub struct AudioSourceInfo {
 enum BackendHandle {
     #[cfg(target_os = "linux")]
     Pulse {
-        _running: Arc<AtomicBool>,
+        running: Arc<AtomicBool>,
         _thread: Option<JoinHandle<()>>,
     },
     #[allow(dead_code)]
     Cpal(cpal::Stream),
+}
+
+impl Drop for BackendHandle {
+    fn drop(&mut self) {
+        #[cfg(target_os = "linux")]
+        if let Self::Pulse { running, .. } = self {
+            running.store(false, Ordering::SeqCst);
+        }
+    }
 }
 
 struct SampleBuffer {
@@ -97,16 +106,25 @@ impl SampleBuffer {
         }
     }
 
-    fn latest(&mut self, count: usize) -> Vec<f32> {
+    fn latest_into(&mut self, count: usize, out: &mut Vec<f32>) {
+        out.clear();
         // WASAPI loopback (especially over Bluetooth) can pause callbacks briefly.
         // Only treat extended stalls (>250ms) as silence so transient jitter doesn't wipe history.
         if self.last_input.elapsed() > Duration::from_millis(250) {
             self.samples.clear();
-            return vec![0.; count];
+            out.resize(count, 0.);
+            return;
         }
         let start = self.samples.len().saturating_sub(count.max(self.retain));
         self.samples.drain(..start);
-        self.samples[self.samples.len().saturating_sub(count)..].to_vec()
+        out.extend_from_slice(&self.samples[self.samples.len().saturating_sub(count)..]);
+    }
+
+    #[cfg(test)]
+    fn latest(&mut self, count: usize) -> Vec<f32> {
+        let mut out = Vec::with_capacity(count);
+        self.latest_into(count, &mut out);
+        out
     }
 }
 
@@ -272,7 +290,7 @@ impl AudioCapture {
         .map_err(|e| AudioError::Pulse(format!("Simple::new error: {}", e)))?;
 
         let sample_buffer = Arc::new(Mutex::new(SampleBuffer::new(4096)));
-        let buf_clone = Arc::clone(&sample_buffer);
+        let buf_weak: Weak<Mutex<SampleBuffer>> = Arc::downgrade(&sample_buffer);
         let running = Arc::new(AtomicBool::new(true));
         let running_clone = Arc::clone(&running);
 
@@ -287,20 +305,27 @@ impl AudioCapture {
                     };
                     match simple.read(slice) {
                         Ok(()) => {
-                            let mut buffer = buf_clone.lock().unwrap();
+                            if !running_clone.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            let Some(buf_arc) = buf_weak.upgrade() else {
+                                break;
+                            };
+                            let mut buffer = buf_arc.lock().unwrap();
                             buffer.last_input = Instant::now();
                             buffer.received += chunk.len() as u64;
                             let keep = buffer.retain.max(2048);
                             let buf = &mut buffer.samples;
-                            for &s in &chunk {
-                                buf.push(s as f32 / 32768.0);
-                            }
+                            buf.extend(chunk.iter().map(|&s| s as f32 / 32768.0));
                             if buf.len() > keep + 2048 {
                                 let drain_len = buf.len() - keep;
                                 buf.drain(0..drain_len);
                             }
                         }
                         Err(e) => {
+                            if !running_clone.load(Ordering::Relaxed) || buf_weak.strong_count() == 0 {
+                                break;
+                            }
                             error!("PulseAudio loopback read error: {}", e);
                             thread::sleep(std::time::Duration::from_millis(15));
                         }
@@ -319,7 +344,7 @@ impl AudioCapture {
 
         Ok(Self {
             _handle: BackendHandle::Pulse {
-                _running: running,
+                running,
                 _thread: Some(thread_handle),
             },
             sample_buffer,
@@ -548,10 +573,45 @@ impl AudioCapture {
         }
     }
 
+    /// Read the latest `count` samples into `out` without reallocating when `out` has capacity.
+    pub fn read_latest_into(&self, count: usize, out: &mut Vec<f32>) {
+        self.sample_buffer.lock().unwrap().latest_into(count, out);
+    }
+
     /// Read the latest `count` samples from the capture buffer and drain older backlog.
     pub fn read_latest(&self, count: usize) -> Vec<f32> {
-        self.sample_buffer.lock().unwrap().latest(count)
+        let mut out = Vec::with_capacity(count);
+        self.read_latest_into(count, &mut out);
+        out
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn pulse_backend_drop_stops_capture_flag() {
+    let running = Arc::new(AtomicBool::new(true));
+    let handle = BackendHandle::Pulse {
+        running: Arc::clone(&running),
+        _thread: None,
+    };
+    assert!(running.load(Ordering::SeqCst));
+    drop(handle);
+    assert!(!running.load(Ordering::SeqCst));
+}
+
+#[test]
+fn latest_into_reuses_buffer_capacity() {
+    let mut buffer = SampleBuffer::new(8);
+    buffer.samples.extend([0.1, 0.2, 0.3, 0.4]);
+    let mut out = Vec::with_capacity(16);
+    let ptr = out.as_ptr();
+    buffer.latest_into(2, &mut out);
+    assert_eq!(out, [0.3, 0.4]);
+    assert_eq!(out.as_ptr(), ptr);
+    buffer.last_input -= Duration::from_millis(280);
+    buffer.latest_into(2, &mut out);
+    assert_eq!(out, [0., 0.]);
+    assert_eq!(out.as_ptr(), ptr);
 }
 
 #[test]

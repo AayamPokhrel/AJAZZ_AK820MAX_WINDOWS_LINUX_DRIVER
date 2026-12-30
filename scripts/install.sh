@@ -85,11 +85,55 @@ do_install() {
     local SYSTEMD_DIR="/usr/lib/systemd/user"
     [ -d "$SYSTEMD_DIR" ] || SYSTEMD_DIR="/etc/systemd/user"
     install -d "$SYSTEMD_DIR"
-    install -m 644 "$SCRIPT_DIR/nix/ak820d.service" "$SYSTEMD_DIR/ak820d.service"
+    local UNIT_TMP
+    UNIT_TMP="$(mktemp)"
+    sed "s|^ExecStart=ak820d$|ExecStart=${PREFIX}/bin/ak820d|" \
+        "$SCRIPT_DIR/nix/ak820d.service" > "$UNIT_TMP"
+    install -m 644 "$UNIT_TMP" "$SYSTEMD_DIR/ak820d.service"
+    rm -f "$UNIT_TMP"
 
     log_info "Installing Freedesktop .desktop entry..."
     install -d "${PREFIX}/share/applications"
-    install -m 644 "$SCRIPT_DIR/assets/ajazz-ak820-max.desktop" "${PREFIX}/share/applications/ajazz-ak820-max.desktop"
+    local DESKTOP_TMP
+    DESKTOP_TMP="$(mktemp)"
+    sed "s|^Exec=ak820-gui|Exec=${PREFIX}/bin/ak820-gui|" \
+        "$SCRIPT_DIR/assets/ajazz-ak820-max.desktop" > "$DESKTOP_TMP"
+    install -m 644 "$DESKTOP_TMP" "${PREFIX}/share/applications/ajazz-ak820-max.desktop"
+    rm -f "$DESKTOP_TMP"
+
+    # GNOME Shell loads extensions from the system data directory. Flatpak is
+    # intentionally not handled here: its sandbox cannot modify the host Shell.
+    local EXT_DIR="${PREFIX}/share/gnome-shell/extensions/ak820-visualizer@ajazz-linux.org"
+    install -d "$EXT_DIR"
+    install -m 644 "$SCRIPT_DIR/gnome-extension/ak820-visualizer@ajazz-linux.org/metadata.json" "$EXT_DIR/metadata.json"
+    install -m 644 "$SCRIPT_DIR/gnome-extension/ak820-visualizer@ajazz-linux.org/extension.js" "$EXT_DIR/extension.js"
+    install -m 644 "$SCRIPT_DIR/gnome-extension/ak820-visualizer@ajazz-linux.org/stylesheet.css" "$EXT_DIR/stylesheet.css"
+    # Remove duplicate files left by earlier installs using a different prefix.
+    if [ "$PREFIX" != "/usr" ]; then
+        rm -f "/usr/share/applications/ajazz-ak820-max.desktop"
+        rm -rf "/usr/share/gnome-shell/extensions/ak820-visualizer@ajazz-linux.org"
+    fi
+
+    # Enable once for a user during initial install. The marker means upgrades
+    # never override a later manual disable in GNOME Extensions.
+    if [ -n "${SUDO_USER:-}" ] && command -v gnome-extensions >/dev/null 2>&1; then
+        local USER_HOME
+        USER_HOME="$(getent passwd "$SUDO_USER" | cut -d: -f6)"
+        local USER_UID
+        USER_UID="$(id -u "$SUDO_USER")"
+        local MARKER="$USER_HOME/.config/ajazz-ak820/gnome-extension-initialized"
+        if [ -n "$USER_HOME" ] && [ ! -e "$MARKER" ] && [ -S "/run/user/$USER_UID/bus" ]; then
+            local GNOME_ENV=(env XDG_RUNTIME_DIR="/run/user/$USER_UID" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$USER_UID/bus")
+            runuser -u "$SUDO_USER" -- "${GNOME_ENV[@]}" gnome-extensions enable ak820-visualizer@ajazz-linux.org || true
+            # A running Shell may not have indexed a just-installed UUID yet.
+            # Add it to the user's enabled list; Shell loads it on next session.
+            runuser -u "$SUDO_USER" -- "${GNOME_ENV[@]}" python3 -c 'import ast,subprocess; k="org.gnome.shell"; n="enabled-extensions"; u="ak820-visualizer@ajazz-linux.org"; x=ast.literal_eval(subprocess.check_output(["gsettings","get",k,n],text=True)); x.append(u) if u not in x else None; subprocess.run(["gsettings","set",k,n,repr(x)],check=True)' 2>/dev/null || true
+            if runuser -u "$SUDO_USER" -- "${GNOME_ENV[@]}" gsettings get org.gnome.shell enabled-extensions 2>/dev/null | grep -q 'ak820-visualizer@ajazz-linux.org'; then
+                install -d -o "$SUDO_USER" -g "$(id -gn "$SUDO_USER")" "$(dirname "$MARKER")"
+                install -o "$SUDO_USER" -g "$(id -gn "$SUDO_USER")" /dev/null "$MARKER"
+            fi
+        fi
+    fi
 
     log_info "Installing scalable & bitmap application icons..."
     install -d "${PREFIX}/share/icons/hicolor/scalable/apps"
@@ -108,6 +152,8 @@ do_install() {
     if command -v udevadm >/dev/null 2>&1; then
         udevadm control --reload-rules || true
         udevadm trigger --subsystem-match=hidraw || true
+        udevadm trigger --subsystem-match=input || true
+        udevadm settle || true
     fi
 
     log_info "Updating desktop application and icon caches..."
@@ -161,6 +207,9 @@ do_uninstall() {
     rm -f "/usr/lib/systemd/user/ak820d.service"
     rm -f "/etc/systemd/user/ak820d.service"
     rm -f "${PREFIX}/share/applications/ajazz-ak820-max.desktop"
+    rm -rf "/usr/share/gnome-shell/extensions/ak820-visualizer@ajazz-linux.org"
+    rm -rf "${PREFIX}/share/gnome-shell/extensions/ak820-visualizer@ajazz-linux.org"
+    rm -f "/usr/share/applications/ajazz-ak820-max.desktop"
     rm -f "${PREFIX}/share/icons/hicolor/scalable/apps/ajazz-ak820-max.svg"
     rm -f "${PREFIX}/share/icons/hicolor/*/apps/ajazz-ak820-max.png"
 

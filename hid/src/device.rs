@@ -166,14 +166,14 @@ impl AjazzDevice {
                 let req = bycombo_wired_get_led_request();
                 t.send_feature(&req)?;
                 std::thread::sleep(Duration::from_millis(20));
-                let mut buf = vec![0u8; 520];
+                let mut buf = [0u8; BYCOMBO_WIRED_PACKET_LEN];
                 t.get_feature(0x06, &mut buf)?;
 
                 Ok(DeviceStatus {
                     battery_percentage: None,
                     power_state: PowerState::Unknown,
                     is_charging: false,
-                    raw: buf,
+                    raw: buf.to_vec(),
                 })
             }
         }
@@ -245,19 +245,24 @@ impl AjazzDevice {
         let mut t = self.transport.lock().unwrap();
         match self.device_info.protocol {
             ProtocolVariant::ShinetekEvision => {
-                let chunks = shinetek_rgb_chunks(frame, LIVE_CHUNK_BASE);
-                for chunk in chunks {
-                    t.write_packet(&chunk)?;
+                let rgb = encode_rgb_buffer(frame);
+                let mut pkt = [0u8; SHINETEK_PACKET_LEN];
+                for i in 0..CHUNK_COUNT {
+                    write_shinetek_rgb_chunk(&mut pkt, &rgb, LIVE_CHUNK_BASE, i);
+                    t.write_packet(&pkt)?;
                 }
             }
             ProtocolVariant::ByComboWireless => {
-                let packets = bycombo_rgb_packets(frame, BYCOMBO_CMD_STREAM);
-                for pkt in packets {
+                let rgb = encode_rgb_buffer(frame);
+                let mut pkt = [0u8; BYCOMBO_PACKET_LEN];
+                for seq in 0..BYCOMBO_RGB_PACKET_COUNT {
+                    write_bycombo_rgb_packet(&mut pkt, &rgb, BYCOMBO_CMD_STREAM, seq);
                     t.write_packet(&pkt)?;
                 }
             }
             ProtocolVariant::ByComboWired => {
-                let pkt = bycombo_wired_live_music_packet(frame);
+                let mut pkt = [0u8; BYCOMBO_WIRED_PACKET_LEN];
+                write_bycombo_wired_live_music_packet(&mut pkt, frame);
                 t.send_feature(&pkt)?;
             }
         }
@@ -268,23 +273,31 @@ impl AjazzDevice {
         let mut t = self.transport.lock().unwrap();
         match self.device_info.protocol {
             ProtocolVariant::ShinetekEvision => {
-                let mode_pkt = build_shinetek_packet(CMD_SET_LIGHT, &[23, brightness.clamp(1, 5) - 1, 0, 0, 0]);
+                let mut mode_pkt = [0u8; SHINETEK_PACKET_LEN];
+                write_shinetek_packet(
+                    &mut mode_pkt,
+                    CMD_SET_LIGHT,
+                    &[23, brightness.clamp(1, 5) - 1, 0, 0, 0],
+                );
                 t.write_packet(&mode_pkt)?;
                 std::thread::sleep(Duration::from_millis(20));
 
-                let prep = build_shinetek_packet(CMD_CUSTOM_PREPARE, &[]);
-                t.write_packet(&prep)?;
+                write_shinetek_packet(&mut mode_pkt, CMD_CUSTOM_PREPARE, &[]);
+                t.write_packet(&mode_pkt)?;
                 std::thread::sleep(Duration::from_millis(20));
 
-                let chunks = shinetek_rgb_chunks(matrix, CUSTOM_CHUNK_BASE);
-                for chunk in chunks {
-                    t.write_packet(&chunk)?;
+                let rgb = encode_rgb_buffer(matrix);
+                for i in 0..CHUNK_COUNT {
+                    write_shinetek_rgb_chunk(&mut mode_pkt, &rgb, CUSTOM_CHUNK_BASE, i);
+                    t.write_packet(&mode_pkt)?;
                     std::thread::sleep(Duration::from_millis(3));
                 }
             }
             ProtocolVariant::ByComboWireless => {
-                let packets = bycombo_rgb_packets(matrix, BYCOMBO_CMD_CUSTOM);
-                for pkt in packets {
+                let rgb = encode_rgb_buffer(matrix);
+                let mut pkt = [0u8; BYCOMBO_PACKET_LEN];
+                for seq in 0..BYCOMBO_RGB_PACKET_COUNT {
+                    write_bycombo_rgb_packet(&mut pkt, &rgb, BYCOMBO_CMD_CUSTOM, seq);
                     t.write_packet(&pkt)?;
                     std::thread::sleep(Duration::from_millis(3));
                 }
@@ -303,7 +316,8 @@ impl AjazzDevice {
                 t.send_feature(&mode_pkt)?;
                 std::thread::sleep(Duration::from_millis(15));
 
-                let matrix_pkt = bycombo_wired_live_music_packet(matrix);
+                let mut matrix_pkt = [0u8; BYCOMBO_WIRED_PACKET_LEN];
+                write_bycombo_wired_live_music_packet(&mut matrix_pkt, matrix);
                 t.send_feature(&matrix_pkt)?;
             }
         }
