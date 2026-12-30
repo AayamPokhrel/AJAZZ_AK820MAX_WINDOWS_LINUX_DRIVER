@@ -1,5 +1,5 @@
 Name:           ajazz-ak820-max
-Version:        2.4.0
+Version:        2.5.0
 Release:        1%{?dist}
 Summary:        Native Linux driver, GUI studio, and RGB music visualizer for Ajazz AK820 Max
 
@@ -97,6 +97,11 @@ gtk-update-icon-cache -q -t -f %{_datadir}/icons/hicolor || :
 %{_datadir}/icons/hicolor/*/apps/ajazz-ak820-max.png
 
 %changelog
+* Thu Dec 31 2026 Aayam Pokhrel <pokhrelaayam1010@gmail.com> - 2.5.0-1
+- Add GPU-accelerated GNOME top bar visualizer extension and daemon lighting state IPC.
+- Optimize HID packet encoding, daemon idle wakeups, and GUI render gating.
+- Add smart causal HPSS stem dominance separating solo guitar, heavy riffs, drums, and vocals.
+
 * Thu Dec 24 2026 Aayam Pokhrel <pokhrelaayam1010@gmail.com> - 2.4.0-1
 - Add six keyboard audio styles and the original audio ball as Chaos2.
 - Restore beat-driven motion and color changes in Silk, Horizon and Warp.
